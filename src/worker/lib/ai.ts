@@ -401,11 +401,21 @@ export function modelOptions(model: string): Record<string, unknown> {
 
 export const gatewayOpts = (env: Env) => (env.AI_GATEWAY_ID ? { gateway: { id: env.AI_GATEWAY_ID } } : {});
 
-async function withRetry(call: (attempt: number) => Promise<unknown>): Promise<ModelOutput> {
+/**
+ * Calls the model up to twice. With `retryEmpty`, a first answer with no items is also retried:
+ * a broken JSON mode can return a well-formed but empty list for a plain meal, and a second
+ * look costs little next to dropping someone's meal. A second empty answer is taken as real.
+ */
+async function withRetry(call: (attempt: number) => Promise<unknown>, { retryEmpty = false } = {}): Promise<ModelOutput> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      return validateOutput(responseText(await call(attempt)));
+      const out = validateOutput(responseText(await call(attempt)));
+      if (retryEmpty && attempt === 0 && !out.items.length) {
+        console.warn('model returned no items (attempt 1 of 2), retrying without JSON mode');
+        continue;
+      }
+      return out;
     } catch (e) {
       lastErr = e;
       if (!(e instanceof ModelOutputError)) throw e;
@@ -449,15 +459,18 @@ export async function withCapacityFallback(model: string, fallback: string, call
 const RETRY_NOTE = 'Your previous answer was not valid JSON matching the schema. Reply with the JSON object only.';
 
 export function parseText(env: Env, model: string, text: string, localTime: string, ctx: PromptContext = {}): Promise<ModelOutput> {
-  return withRetry((attempt) => {
-    const messages = parserMessages(text, localTime, ctx);
-    if (attempt) messages.push({ role: 'user', content: RETRY_NOTE });
-    return env.AI.run(
-      model as Parameters<Ai['run']>[0],
-      { messages, temperature: 0.2, response_format: { type: 'json_object' }, ...modelOptions(model) } as never,
-      gatewayOpts(env) as never,
-    );
-  });
+  return withRetry(
+    (attempt) => {
+      const messages = parserMessages(text, localTime, ctx);
+      if (attempt) messages.push({ role: 'user', content: RETRY_NOTE });
+      // The retry goes out without JSON mode: Workers AI's JSON mode has broken for a model before
+      // (truncated or empty objects every time) while the same model answered fine in plain text,
+      // and extractJson already copes with fences and prose around the object.
+      const json = attempt ? {} : { response_format: { type: 'json_object' } };
+      return env.AI.run(model as Parameters<Ai['run']>[0], { messages, temperature: 0.2, ...json, ...modelOptions(model) } as never, gatewayOpts(env) as never);
+    },
+    { retryEmpty: true },
+  );
 }
 
 export interface PhotoInput {
