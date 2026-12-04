@@ -200,7 +200,11 @@ function Chart(props: { trend: Data['trend']; show: (kg: number) => number; star
   const xs = pts.map((p) => Date.parse(p.date));
   const vals = pts.flatMap((p) => [props.show(p.kg), props.show(p.trend)]);
   const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
-  const [lo, hi] = [Math.min(...vals) - 0.5, Math.max(...vals) + 0.5];
+  // A fixed window of 20 lb (about 9 kg) either side of the current trend, so a pound of water
+  // reads as a pound and not a cliff. Widened if a weigh-in ever falls outside it.
+  const now = props.show(pts[pts.length - 1]!.trend);
+  const half = props.show(20 * LB);
+  const [lo, hi] = [Math.min(now - half, ...vals), Math.max(now + half, ...vals)];
   const x = (t: number) => 8 + ((t - x0) / Math.max(x1 - x0, 1)) * (W - 16);
   const y = (v: number) => 8 + (1 - (v - lo) / (hi - lo)) * (H - 16);
   const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(xs[i]!).toFixed(1)},${y(props.show(p.trend)).toFixed(1)}`).join(' ');
