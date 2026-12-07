@@ -1,3 +1,8 @@
+/**
+ * Voice recorder in the log sheet: tap to record, tap to stop (up to 60 seconds); hands back the audio clip.
+ *
+ * Uses MediaRecorder, which works in the Home Screen app (no Web Speech API); iOS Safari records audio/mp4.
+ */
 import { toast } from '../toast';
 import { Mic, Square } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -12,10 +17,6 @@ function pickMime(): string | undefined {
 
 type State = 'idle' | 'recording' | 'done' | 'error';
 
-/**
- * Tap to record, tap to stop. Uses MediaRecorder (works in standalone PWAs; no Web Speech API).
- * Calls onClip with the recorded blob.
- */
 export function Recorder(props: { onClip: (clip: Blob | null) => void }) {
   const [state, setState] = useState<State>('idle');
   const [seconds, setSeconds] = useState(0);

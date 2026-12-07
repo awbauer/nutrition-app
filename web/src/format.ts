@@ -1,3 +1,8 @@
+/**
+ * Display helpers: meal names, calories, times, day labels, date math, and confidence levels and colours.
+ *
+ * Re-exports amounts.ts (amounts and food weights) so components import formatting from one place.
+ */
 import type { MealType } from './api';
 
 export const MEALS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];

@@ -1,3 +1,9 @@
+/**
+ * Goals, weigh-ins and the week summary: targets, Mifflin-St Jeor suggestions, weight with 7-day trend.
+ *
+ * GET/PUT /api/goals, POST /api/goals/suggest (Targets.tsx); GET/POST /api/weight, DELETE /api/weight/:id
+ * (Weight.tsx); GET /api/summary?end= (Week.tsx). Weight is stored in kg.
+ */
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { addDays, isDate, logDate } from '../lib/dates';

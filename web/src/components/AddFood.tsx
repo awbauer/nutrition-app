@@ -1,3 +1,11 @@
+/**
+ * Food search and amount picker: find a food (yours, USDA, FatSecret) and log it at a size or portion.
+ *
+ * The log sheet's Search (LogSheet.tsx); also Foods → Favorites to star a food. Calls GET /api/foods?q=, /api/foods/:id,
+ * /api/foods/fdc/:id and /api/foods/fatsecret/:id (src/worker/routes/foods.ts). Saves via queue.ts (POST /api/intake):
+ * into `intakeId` when given, else breakfast/lunch/dinner join the day's meal. Grams from src/worker/lib/units.ts.
+ * Offers to create a custom food (CustomFoodForm in MyFoods.tsx) when nothing matches.
+ */
 import { toast } from '../toast';
 import { occurrenceFor } from '../today';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -15,9 +23,6 @@ type Hit = { kind: 'local'; food: Food } | { kind: 'usda'; hit: UsdaHit | FatSec
 
 const per100 = (n: { code: string; value: number }[], code: string) => n.find((x) => x.code === code)?.value;
 
-/**
- * Manual food search + amount entry. Adds to `intakeId` when given, otherwise creates a meal.
- */
 export interface QuickPick {
   name: string;
   food_id: string;

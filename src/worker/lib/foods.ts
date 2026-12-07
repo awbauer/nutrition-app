@@ -1,3 +1,10 @@
+/**
+ * The food table: cached USDA / FatSecret / Open Food Facts foods, custom foods, local name search.
+ *
+ * Key exports: getFood, cacheFood, resolveFdc, resolveFatSecret, searchLocal, exactCustom, and custom
+ * food create/list/update/archive. Gotcha: FatSecret foods are stored as source 'custom' with source_id
+ * 'fatsecret:<id>' (see sourceSql); only this module sees that stored form.
+ */
 import type { Env } from '../env';
 import { chunks, HttpError, newId } from './ids';
 import { NUTRIENT_BY_CODE, type NutrientValue } from './nutrients';

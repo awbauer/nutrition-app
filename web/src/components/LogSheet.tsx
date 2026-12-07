@@ -1,3 +1,11 @@
+/**
+ * Log sheet: one composer to log a meal by typing, photos or voice, with Quick add, recipes and food search.
+ *
+ * Opened by Log food (Today.tsx), a meal's "Add to …", and Foods (Recipes.tsx). Sends POST /api/intake via queue.ts
+ * (works offline); the AI reads it in the background (src/worker/routes/log.ts), several photos as one meal. With
+ * `target` everything joins that meal; otherwise breakfast/lunch/dinner join the day's meal and snacks are new.
+ * Quick add (favorites, recent, frequent, "goes with") comes from GET /api/foods/quick.
+ */
 import { ArrowUp, Camera, ChefHat, ImagePlus, Mic, Plus, Search, X } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { watch } from '../analysis';
@@ -18,13 +26,6 @@ const AUDIO_EXT: Record<string, string> = { 'audio/mp4': 'm4a', 'audio/webm': 'w
 /** Same limit as the server (MAX_PHOTOS). */
 const MAX_PHOTOS = 6;
 
-/**
- * One composer for every way of logging: type it, attach photos, or record it, then send.
- * Several photos (plate, drink, the package's label…) are read together by the AI as one meal.
- * Search is there for picking an exact food. With `target` (a meal's "Add to …") everything
- * goes into that meal; from the main button, breakfast/lunch/dinner join the day's existing
- * meal of that type and snacks are new.
- */
 export function LogSheet(props: {
   date: string;
   /** Today's log date (after the day cutoff), when known. */

@@ -1,3 +1,10 @@
+/**
+ * Hono app: mounts every /api route behind requireUser, maps errors to JSON, serves static assets.
+ *
+ * Two /api middlewares run around writes: one refreshes the "foods you've eaten" search index after
+ * logging or food edits (lib/history.ts), the other records the meal change log by diffing a meal
+ * snapshot before and after (lib/events.ts). The MCP server (mcp.ts) calls this same app.
+ */
 import { Hono, type Context } from 'hono';
 import { requireUser } from './auth';
 import type { AppEnv } from './env';

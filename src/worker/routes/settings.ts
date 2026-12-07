@@ -1,3 +1,9 @@
+/**
+ * Settings routes: the signed-in user and their settings, and saving settings or time zone.
+ *
+ * GET /api/me (web/src/app.tsx), GET/PUT /api/settings (app.tsx, web/src/components/SettingsView.tsx).
+ * A PUT with any invalid key changes nothing, time zone included.
+ */
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { isValidTimeZone } from '../lib/dates';

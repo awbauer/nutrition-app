@@ -1,3 +1,9 @@
+/**
+ * Settings → Daily targets: calories, protein, fat, carbs and fiber, and a calculator for a starting target.
+ *
+ * Calls GET/PUT /api/goals and POST /api/goals/suggest (src/worker/routes/progress.ts; the math is in
+ * src/worker/lib/energy.ts). Fat, carbs and fiber left empty follow from the calorie target, shown as placeholders.
+ */
 import { toast } from '../toast';
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';

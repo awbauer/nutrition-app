@@ -1,3 +1,8 @@
+/**
+ * Bottom sheet (a centred dialog on wider screens) that every pop-up panel uses, kept above the iOS keyboard.
+ *
+ * Rendered into <body>, closes on Escape or a tap outside, and holds off app updates while open (update.ts).
+ */
 import { X } from 'lucide-preact';
 import { createPortal } from 'preact/compat';
 import type { ComponentChildren } from 'preact';

@@ -1,3 +1,9 @@
+/**
+ * Day view and range totals: meals, totals, targets and remaining for a date.
+ *
+ * GET /api/day/:date (or "today"), used by web/src/components/Today.tsx; GET /api/range?from=&to=, used
+ * by the MCP tools. Also exports today(), the user's current log date after their day cutoff.
+ */
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { addDays, isDate, logDate } from '../lib/dates';

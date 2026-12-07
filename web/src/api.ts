@@ -1,3 +1,11 @@
+/**
+ * Fetch wrapper for the Worker's /api routes, plus the response types the screens use.
+ *
+ * Every call goes to `/api${path}` with the same-origin session cookie; a failed one throws ApiError with
+ * the server's status and message. Writes hold off app updates (update.ts) until they finish. The types
+ * are kept in step with the Worker by hand (e.g. Intake mirrors IntakeView in src/worker/lib/intake.ts).
+ * Also the Today screen's block order (HOME_BLOCKS, homeOrder).
+ */
 import { holdUpdates } from './update';
 
 export class ApiError extends Error {

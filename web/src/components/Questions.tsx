@@ -1,8 +1,13 @@
+/**
+ * Clarifying questions: the AI's tap-to-answer questions about a meal. Defaults are preselected; Skip accepts them all.
+ *
+ * Shown on a meal card (MealCard.tsx) and in the log sheet (LogSheet.tsx). Calls POST /api/intake/:id/answers
+ * (handled in src/worker/routes/log.ts, mounted with the meal routes).
+ */
 import { toast } from '../toast';
 import { useState } from 'preact/hooks';
 import { api, type Intake, type Question } from '../api';
 
-/** Tap-to-answer clarifying questions. Defaults are preselected; Skip accepts them all. */
 export function Questions(props: { intake: Intake; onDone: (i: Intake) => void }) {
   const qs: Question[] = props.intake.pending?.questions ?? [];
   const [answers, setAnswers] = useState<Record<string, string>>({});

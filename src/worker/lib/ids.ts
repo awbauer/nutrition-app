@@ -1,3 +1,6 @@
+/**
+ * Small shared helpers: newId, nowIso, HttpError, chunks() for D1's 100-parameter limit, FETCH_TIMEOUT_MS.
+ */
 export const newId = (): string => crypto.randomUUID();
 /** How long a call to an outside food database may take before it's given up on (a hung one held up the meal). */
 export const FETCH_TIMEOUT_MS = 8000;

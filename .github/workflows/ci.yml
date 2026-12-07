@@ -14,5 +14,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run format:check
+      - run: npm run check:headers
       - run: npm run typecheck
       - run: npm test

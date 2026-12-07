@@ -164,7 +164,7 @@ npm run db:migrate:local
 npm run dev           # http://localhost:8787
 ```
 
-New to the code? [docs/code-map.md](docs/code-map.md) maps each feature to its files and covers debugging the deployed app.
+New to the code? `npm run map -- <words>` lists the files for a feature from their header comments (e.g. `npm run map -- weight`). [docs/debugging.md](docs/debugging.md) covers debugging the deployed app.
 
 `DEV_AUTH=1` skips Access, and only on `localhost`, so it can never open a deployed Worker. `npm run dev:web` runs Vite with hot reload and proxies `/api` to `wrangler dev`.
 

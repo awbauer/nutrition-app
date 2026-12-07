@@ -5,6 +5,11 @@
  * Requests are signed with OAuth 1.0 (HMAC-SHA1, no access token): FatSecret ties OAuth 2.0
  * keys to registered IP addresses, and Workers have no fixed egress IP.
  * Data shown from FatSecret must carry their attribution ("Powered by fatsecret").
+ *
+ * Quirks handled here: a key without Premier falls back to the Basic search and fetches each hit;
+ * chain items listed only as "1 serving" get a weight estimated from their macros (see
+ * estimatedServingGrams). Versions of one menu item ("Beach Club (Unwich)", "(8-Inch French Bread)")
+ * stay separate foods; the search screen groups them (web/src/variants.ts).
  */
 import type { Env } from '../env';
 import type { ExternalFood } from './foods';

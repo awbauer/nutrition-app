@@ -1,3 +1,9 @@
+/**
+ * Worker entry point: fetch (OAuth for /mcp, everything else to the Hono app), queue consumer, cron.
+ *
+ * The scheduled handler sends meal reminders, fails stuck AI jobs, writes the nightly Coach reports
+ * and refreshes the "foods you've eaten" index.
+ */
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
 import { app } from './app';
 import { mcpApiHandler } from './mcp';

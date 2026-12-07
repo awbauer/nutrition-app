@@ -1,3 +1,9 @@
+/**
+ * Item routes: what's behind a logged food's numbers, search for a replacement, swap food or amount, delete.
+ *
+ * GET /api/item/:id, GET /api/item/:id/search?q=, PATCH /api/item/:id, DELETE /api/item/:id.
+ * Used by web/src/components/ItemSheet.tsx and the MCP tools; PATCH recomputes the item's nutrients.
+ */
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { HttpError } from '../lib/ids';

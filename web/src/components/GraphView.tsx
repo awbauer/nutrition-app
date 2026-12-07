@@ -1,3 +1,9 @@
+/**
+ * Graph screen: a zoomable map of the foods you eat and how they connect through meals, brands and recipes.
+ *
+ * Calls GET /api/graph?days= (src/worker/routes/graph.ts, built by src/worker/lib/graph.ts); tap a node for its
+ * details. Loaded lazily by app.tsx because it pulls in d3. The layout is computed once, not animated.
+ */
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationLinkDatum, type SimulationNodeDatum } from 'd3-force';
 import { select } from 'd3-selection';
 import { zoom, zoomIdentity, type ZoomBehavior } from 'd3-zoom';
