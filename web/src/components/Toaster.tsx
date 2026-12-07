@@ -1,3 +1,6 @@
+/**
+ * Toast overlay: shows the messages from toast.ts fixed at the top of the screen, outside the page layout.
+ */
 import { AlertCircle, Check, Info, X } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 import { subscribe, toast, type Toast } from '../toast';
@@ -15,7 +18,6 @@ const ICON_CLASS: Record<Toast['tone'], string> = {
   progress: '',
 };
 
-/** Fixed overlay at the top of the screen; never takes part in page layout. */
 export function Toaster() {
   const [items, setItems] = useState<Toast[]>([]);
   useEffect(() => subscribe(setItems), []);

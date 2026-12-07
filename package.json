@@ -15,6 +15,8 @@
     "build:cards": "vite build -c vite.cards.config.ts --logLevel warn",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "map": "node scripts/map.mjs",
+    "check:headers": "node scripts/map.mjs --check",
     "golden": "esbuild scripts/golden-matches.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/golden-matches.mjs --log-level=warning && node node_modules/.cache/golden-matches.mjs"
   },
   "dependencies": {

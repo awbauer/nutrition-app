@@ -1,3 +1,10 @@
+/**
+ * Food routes: search (eaten, local, USDA, FatSecret), quick picks, favorites, custom foods, label photos.
+ *
+ * GET /api/foods?q=, /foods/fdc/:fdcId, /foods/fatsecret/:id, /foods/quick, /foods/mine, /foods/:id(/source);
+ * POST /api/foods/label; POST/PUT/DELETE /api/foods(/:id); GET/POST/DELETE /api/foods/favorites.
+ * Used by AddFood.tsx, LogSheet.tsx, MyFoods.tsx, Favorites.tsx in web/src/components and the MCP tools.
+ */
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import {

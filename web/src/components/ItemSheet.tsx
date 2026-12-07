@@ -1,3 +1,10 @@
+/**
+ * Food details sheet: one logged item's match, nutrients, grams conversion, confidence and amount, and other matches.
+ *
+ * Opened by tapping an item on a meal card (MealCard.tsx). Calls GET/PATCH/DELETE /api/item/:id and GET
+ * /api/item/:id/search to switch the food (src/worker/routes/items.ts). `locked`: the meal still has a question
+ * open (or is being read) and answering rebuilds its items, so the server refuses edits (409); read-only until then.
+ */
 import { useEffect, useState } from 'preact/hooks';
 import { api, type Intake, type ItemDetail, type MatchCandidate } from '../api';
 import { amountLabel, CONFIDENCE_LEVELS, confidenceLevel, getMassUnit, kcal, showsWeight, toMass, weight } from '../format';
@@ -54,11 +61,6 @@ function sourceLabel(source: string | null | undefined, dataType: string | null 
   return dataType && source === 'usda' ? `${s} · ${dataType}` : s;
 }
 
-/**
- * Everything behind one item's numbers, plus other matches and a search to switch. `locked`: the meal
- * still has a question open (or is being read), and answering rebuilds its items, so the server refuses
- * item edits (409); the sheet is read-only until then.
- */
 export function ItemSheet(props: { itemId: string; locked?: boolean; onChange: (m: Intake) => void; onClose: () => void }) {
   const locked = !!props.locked;
   const [d, setD] = useState<ItemDetail | null>(null);

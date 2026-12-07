@@ -1,3 +1,10 @@
+/**
+ * Meal card on Today: photos, items and totals, status and questions, and the edit/copy/recipe/delete menu.
+ *
+ * Calls DELETE /api/intake/:id, POST /api/intake/:id/retry and POST /api/intake/:id/copy (src/worker/routes/intake.ts).
+ * Opens sheets for food details (ItemSheet.tsx), editing (MealEdit.tsx), change history (MealHistory.tsx) and
+ * Save as recipe (Recipes.tsx). Photos come from /api/intake/:id/photos/:n.
+ */
 import { ChefHat, Copy, History, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { watch } from '../analysis';

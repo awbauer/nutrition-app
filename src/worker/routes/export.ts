@@ -1,3 +1,9 @@
+/**
+ * Data export: meal items or daily totals as CSV, or everything (meals, goals, weigh-ins) as JSON.
+ *
+ * GET /api/export?format=csv|json&kind=items|daily&from=&to= (up to two years), used by
+ * web/src/components/Export.tsx. CSV cells are guarded against spreadsheet formula injection (csvCell).
+ */
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { addDays, isDate, localParts } from '../lib/dates';

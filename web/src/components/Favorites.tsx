@@ -1,3 +1,9 @@
+/**
+ * Foods → Favorites tab: starred foods with the amount each logs, a filter box, and search to star something new.
+ *
+ * Loads GET /api/foods/favorites (src/worker/routes/foods.ts) fresh when the tab opens. The search box filters the
+ * list and, from the same words, searches the food database (AddFood.tsx in a sheet, opened by Recipes.tsx).
+ */
 import { Plus, Search, Star } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 import { api, type Favorite } from '../api';
@@ -20,10 +26,6 @@ function useFreshFavorites(): Favorite[] | null {
 
 const norm = (s: string) => s.trim().toLowerCase();
 
-/**
- * The Favorites tab of Foods: every starred food with the amount it logs, a search box that filters
- * them and, from the same words, searches the food database to star something new.
- */
 export function FavoritesList(props: { onAdd: (query: string) => void; onOpen: (f: Favorite) => void; onLog: (f: Favorite) => void }) {
   const list = useFreshFavorites();
   const [q, setQ] = useState('');

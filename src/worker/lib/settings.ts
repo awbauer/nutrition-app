@@ -1,3 +1,8 @@
+/**
+ * Per-user settings: day cutoff, units, question limits, AI model names, Today block order; validation.
+ *
+ * Stored one row per key in the settings table; invalid or corrupt stored values fall back to DEFAULT_SETTINGS.
+ */
 export interface Settings {
   day_cutoff: string;
   weight_unit: 'kg' | 'lb';

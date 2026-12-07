@@ -1,3 +1,9 @@
+/**
+ * Settings screen: time zone, day start, weight and food units, Today screen layout, targets, reminders, export.
+ *
+ * Calls GET/PUT /api/settings (src/worker/routes/settings.ts). Targets, reminders and export are their own
+ * components (Targets.tsx, Reminders.tsx, Export.tsx). Shows the app version.
+ */
 import { ArrowDown, ArrowUp } from 'lucide-preact';
 import { toast } from '../toast';
 import { useEffect, useState } from 'preact/hooks';

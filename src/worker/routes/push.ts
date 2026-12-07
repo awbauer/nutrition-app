@@ -1,3 +1,9 @@
+/**
+ * Web Push and meal reminders: VAPID key, device subscriptions, test notification, reminder times.
+ *
+ * GET /api/push/key, POST/DELETE /api/push/subscribe (web/src/push.ts), POST /api/push/test,
+ * GET/PUT /api/reminders (web/src/components/Reminders.tsx). Reminders are sent from the cron in lib/reminders.ts.
+ */
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { HttpError, newId } from '../lib/ids';

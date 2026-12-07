@@ -1,3 +1,9 @@
+/**
+ * Change history sheet: a meal's change log, what the AI logged and every change after.
+ *
+ * Opened from a meal card's menu (MealCard.tsx). Calls GET /api/intake/:id/history (src/worker/routes/intake.ts).
+ * Each change is credited to You (app), AI, Claude (MCP) or Clem (system).
+ */
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
 
@@ -12,7 +18,6 @@ interface HistoryEvent {
 const WHO: Record<HistoryEvent['actor'], string> = { ai: 'AI', app: 'You', mcp: 'Claude', system: 'Clem' };
 const FIX = new Set(['food_swapped', 'amount_changed', 'item_removed', 'item_added', 'searched']);
 
-/** A meal's change log: what the AI logged and every change after. */
 export function MealHistory(props: { mealId: string }) {
   const [events, setEvents] = useState<HistoryEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);

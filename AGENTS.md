@@ -69,6 +69,19 @@ Never run `npm run deploy` or `wrangler deploy` locally, and never force-push `m
 - **Item writes:** rebuilding a meal's items must be guarded by status (`requireStatus` in `lib/intake.ts`), because queue jobs can be redelivered.
 - **Test realistic inputs:** when you change parsing or matching, try "2 eggs and 2 slices of bacon", "diner omelet", "chick fil a sandwich with polynesian sauce", "big mac and medium fries" and "2 cups lettuce". Check that the grams and kcal are believable.
 
+## Finding your way
+
+Every source file starts with a header docblock saying what it owns. CI fails without one (`npm run check:headers`). Look things up in this order before reading code:
+
+1. **`npm run map -- <words>`** lists the files whose path or header mentions all the words, e.g. `npm run map -- weight`, `npm run map -- portion`, `npm run map -- fatsecret`. Add `--full` for the whole header, or run it with no words to see every file.
+2. **An API path** (`grep -rn "GET /api/foods" src`): route handlers are documented by method and path, and route file headers name the screen that calls them.
+3. **Text the user sees** (`grep -rn "Back to results" web/src`): find the component from a screenshot.
+4. **A nutrient or unit** by its code (`ENERC_KCAL`, `PROCNT`) or a unit name: conversions live in `src/worker/lib/units.ts` and nutrients in `src/worker/lib/nutrients.ts`.
+
+When you add a file, give it a header. When you change what a file owns, update its header in the same PR. If you had to hunt for something, the fix is a better header where you found it, not a separate document.
+
+For production problems (logs, D1, replaying a model call, deploys), see [docs/debugging.md](docs/debugging.md).
+
 ## Commands
 
 ```bash
@@ -79,7 +92,5 @@ npm test              # vitest inside workerd
 npm run db:migrate:local
 npm run dev           # build + wrangler dev
 ```
-
-**Before searching the tree, read [docs/code-map.md](docs/code-map.md)**: where each feature lives, food-database quirks, and how to debug production (logs, D1, replaying a model call). If you had to go looking for something it doesn't cover, add it there in the same PR or a follow-up.
 
 See [README.md](README.md) for architecture, deploy setup and how updates reach the installed app, and [docs/spec.md](docs/spec.md) for the original spec. Work is tracked in GitHub issues.

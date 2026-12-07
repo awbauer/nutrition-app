@@ -1,3 +1,10 @@
+/**
+ * Meal routes: create (manual or hand-off to AI logging), read, edit, delete, add items, copy, change log.
+ *
+ * POST /api/intake, GET/PATCH/DELETE /api/intake/:id, POST /api/intake/:id/items, POST /api/intake/:id/copy,
+ * GET /api/intake/:id/history. The AI routes (answers, retry, media, photos) are mounted here but live in
+ * routes/log.ts. Used by LogSheet, AddFood, MealCard, MealEdit, MealHistory and Today in web/src/components.
+ */
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { HttpError } from '../lib/ids';

@@ -1,6 +1,8 @@
+/**
+ * More screen (phone): the fifth tab, linking to pages that don't fit in the bottom bar (Foods, Food graph, Settings).
+ */
 import { ChefHat, ChevronRight, Settings2, Waypoints } from 'lucide-preact';
 
-/** Phone: the fifth tab. Pages that don't fit in the bottom bar live here. */
 export function MoreView(props: { onOpen: (tab: 'recipes' | 'graph' | 'settings') => void }) {
   const rows: { tab: 'recipes' | 'graph' | 'settings'; title: string; sub: string; icon: preact.ComponentChildren }[] = [
     { tab: 'recipes', title: 'Foods', sub: 'Favorites, recipes and your own foods', icon: <ChefHat size={20} strokeWidth={1.75} /> },
