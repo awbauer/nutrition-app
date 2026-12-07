@@ -78,7 +78,7 @@ Every source file starts with a header docblock saying what it owns. CI fails wi
 3. **Text the user sees** (`grep -rn "Back to results" web/src`): find the component from a screenshot.
 4. **A nutrient or unit** by its code (`ENERC_KCAL`, `PROCNT`) or a unit name: conversions live in `src/worker/lib/units.ts` and nutrients in `src/worker/lib/nutrients.ts`.
 
-When you add a file, give it a header. When you change what a file owns, update its header in the same PR. If you had to hunt for something, the fix is a better header where you found it, not a separate document.
+When you add a file, give it a header. **Any time you touch a file, reread its header and fix it in the same PR** if it no longer matches the file: what it owns, the routes or screens it names, the quirks it warns about. A wrong header is worse than none, because the map trusts it. If you had to hunt for something, the fix is a better header where you found it, not a separate document.
 
 For production problems (logs, D1, replaying a model call, deploys), see [docs/debugging.md](docs/debugging.md).
 
