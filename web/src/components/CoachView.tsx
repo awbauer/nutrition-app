@@ -1,3 +1,10 @@
+/**
+ * Coach screen: the AI coach's report on your last day, week and month, with the week's stats and earlier reports.
+ *
+ * Calls GET /api/coach, GET /api/coach/:date and POST /api/coach/run for "Update now" (src/worker/routes/coach.ts;
+ * reports are written by src/worker/lib/coach.ts each morning). A 409 means a report is already being written.
+ * Also shows how often the AI's items needed fixing, from the meal change log.
+ */
 import { CheckCircle2, ChevronRight, Eye, RefreshCw, Sparkles } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError } from '../api';

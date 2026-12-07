@@ -1,3 +1,9 @@
+/**
+ * Settings → Reminders: meal and end-of-day reminder times and days, and turning notifications on.
+ *
+ * Calls GET/PUT /api/reminders and POST /api/push/test (src/worker/routes/push.ts); subscribing is in push.ts.
+ * The Worker's scheduled handler sends them (src/worker/lib/reminders.ts).
+ */
 import { toast } from '../toast';
 import { useEffect, useState } from 'preact/hooks';
 import { api, type MealType } from '../api';

@@ -1,3 +1,10 @@
+/**
+ * Foods → My foods tab: your custom foods, and the form to create or edit one, which can read a nutrition label photo.
+ *
+ * Calls GET /api/foods/mine, POST /api/foods, PUT/DELETE /api/foods/:id and POST /api/foods/label
+ * (src/worker/routes/foods.ts). The label reader also takes a screenshot of a restaurant app. The form also
+ * opens from food search (AddFood.tsx) when nothing matches.
+ */
 import { Camera, Plus, ScanText, Trash2 } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, ApiError, type Food } from '../api';

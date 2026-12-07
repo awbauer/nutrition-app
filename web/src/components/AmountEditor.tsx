@@ -1,3 +1,10 @@
+/**
+ * Amount picker: a relative size ("1 handful", "1½ bowls", the food's own "1 slice") with a count, or exact grams.
+ *
+ * Exact amounts are grams or ounces (ml or fl oz for drinks). Only sizes that suit the food are offered, chosen
+ * from its USDA / Open Food Facts category (sizesFor in src/worker/lib/units.ts). It uses the server's conversion
+ * table, so the preview is what gets saved. Used by food search (AddFood.tsx) and food details (ItemSheet.tsx).
+ */
 import { Minus, Plus } from 'lucide-preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { EXACT_UNITS, SIZE_LABEL, sizesFor, toGrams, withCounts, type Conversion, type Portion } from '../../../src/worker/lib/units';
@@ -14,13 +21,6 @@ const fmtCount = (n: number) => {
 /** The food's own portions shown as chips; USDA can list many near-duplicates. */
 const MAX_OWN = 4;
 
-/**
- * Pick an amount the way people think about food: a relative size ("1 handful", "1½ bowls",
- * the food's own "1 slice") with a count, or an exact amount typed in (grams or ounces; ml or
- * fl oz for drinks). Only sizes that suit the food are offered, chosen from its USDA / Open Food
- * Facts category (see sizesFor).
- * Uses the server's conversion table, so the preview is what gets saved.
- */
 export function AmountEditor(props: {
   amount: number;
   unit: string;

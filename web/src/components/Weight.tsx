@@ -1,3 +1,9 @@
+/**
+ * Weight: the weigh-in box on Today, and the trend chart with recent weigh-ins on Week.
+ *
+ * Calls GET/POST /api/weight and DELETE /api/weight/:id (src/worker/routes/progress.ts; the trend comes from
+ * src/worker/lib/energy.ts). A weigh-in for a past day is logged at 8 am that day.
+ */
 import { Scale, X } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';

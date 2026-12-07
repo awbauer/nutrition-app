@@ -1,7 +1,12 @@
+/**
+ * Settings → Export: download your log for a date range as a foods CSV, a daily totals CSV, or JSON.
+ *
+ * Plain download links to GET /api/export (src/worker/routes/export.ts); the browser sends the Access cookie
+ * with same-origin requests.
+ */
 import { useState } from 'preact/hooks';
 import { addDays } from '../format';
 
-/** Download links; the browser sends the Access cookie with same-origin requests. */
 export function Export(props: { today: string }) {
   const [from, setFrom] = useState(addDays(props.today, -29));
   const [to, setTo] = useState(props.today);

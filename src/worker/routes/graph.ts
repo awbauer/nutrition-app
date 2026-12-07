@@ -1,3 +1,8 @@
+/**
+ * Food graph route: foods, meals, brands and recipes from the log and how they connect (lib/graph.ts).
+ *
+ * GET /api/graph?days=30|90|365, used by web/src/components/GraphView.tsx.
+ */
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { buildGraph } from '../lib/graph';

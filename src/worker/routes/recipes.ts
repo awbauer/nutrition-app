@@ -1,3 +1,9 @@
+/**
+ * Recipe routes: list, read, create (from ingredients or a logged meal), replace and delete recipes.
+ *
+ * GET /api/recipes, GET/PUT/DELETE /api/recipes/:id, POST /api/recipes; used by web/src/components/Recipes.tsx.
+ * The work is in lib/recipes.ts; editing a recipe leaves past logs' numbers alone.
+ */
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { HttpError } from '../lib/ids';

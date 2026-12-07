@@ -1,3 +1,10 @@
+/**
+ * Push notifications for reminders: support checks (iOS, Home Screen app) and turning notifications on and off.
+ *
+ * Calls GET /api/push/key and POST/DELETE /api/push/subscribe (src/worker/routes/push.ts). enablePush must run
+ * from a tap. disablePush uses fetch directly because api.del sends no body. app.tsx uses isIOS/isStandalone
+ * for the "Add to Home Screen" hint, since iOS only delivers push to the Home Screen app.
+ */
 import { api } from './api';
 
 export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);

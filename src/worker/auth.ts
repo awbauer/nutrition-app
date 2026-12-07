@@ -1,3 +1,9 @@
+/**
+ * Sign-in: verifies the Cloudflare Access JWT, creates the user row on first visit (requireUser middleware).
+ *
+ * MCP calls skip Access: the OAuth layer sets env.MCP_USER. DEV_AUTH=1 bypasses Access, but only on a
+ * local host (isLocalHost), so a deploy that carries it by mistake still refuses everyone.
+ */
 import { createMiddleware } from 'hono/factory';
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import type { AppEnv, Env, User } from './env';

@@ -1,3 +1,10 @@
+/**
+ * Meals (nutrition_intake) and their items: create, load with totals, item writes, daily totals.
+ *
+ * Key exports: createIntake, itemStatements, getIntake, intakesForDates, dailyTotals, resolveRef,
+ * requireStatus (guards item rewrites against redelivered queue jobs) and COUNTED_STATUSES (completed
+ * and in-progress meals count toward totals).
+ */
 import type { Env, User } from '../env';
 import { localParts, logDate, mealTypeForTime } from './dates';
 import { sourceSql, getFood, resolveFatSecret, resolveFdc, type FoodRecord } from './foods';

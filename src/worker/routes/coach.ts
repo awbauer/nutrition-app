@@ -1,3 +1,9 @@
+/**
+ * Coach routes: daily insight reports, run one now, and AI logging quality (how often items needed fixing).
+ *
+ * GET /api/coach, GET /api/coach/quality?days=, GET /api/coach/:date, POST /api/coach/run.
+ * Used by web/src/components/CoachView.tsx and the MCP tools; reports are written in lib/coach.ts.
+ */
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { generateReport, getReport, listReports } from '../lib/coach';

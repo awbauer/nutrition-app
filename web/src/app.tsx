@@ -1,3 +1,10 @@
+/**
+ * App shell: tab navigation (desktop sidebar, phone bottom bar with the Log food button) and the screens.
+ *
+ * Loads GET /api/me (src/worker/routes/settings.ts) for time zone, day cutoff and units, and adopts the device
+ * time zone on first run. The tab lives in the URL hash. Shows the iOS install hint and the "new version" toast.
+ * The Log button and the N key open the log sheet, which Today owns, via an `open-log` event. Graph loads lazily (d3).
+ */
 import { ChartColumn, ChefHat, ChevronLeft, Ellipsis, NotebookPen, Plus, Settings2, Sparkles, Waypoints } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError, homeOrder, type HomeBlock } from './api';

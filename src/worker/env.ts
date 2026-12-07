@@ -1,3 +1,6 @@
+/**
+ * Worker bindings and secrets (Env: D1, R2, KV, AI, Queue, Vectorize, API keys), the User row, Hono AppEnv.
+ */
 export interface Env {
   DB: D1Database;
   /** OAuth grants, tokens and registered clients for the MCP server (workers-oauth-provider). */

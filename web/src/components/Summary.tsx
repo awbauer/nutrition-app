@@ -1,3 +1,8 @@
+/**
+ * Day summary card on Today: calories left (or over), a bar of how each meal filled it, and macros against targets.
+ *
+ * Takes the day from GET /api/day/:date, loaded by Today.tsx.
+ */
 import type { Day, MealType } from '../api';
 import { kcal, MEAL_LABEL } from '../format';
 
@@ -9,7 +14,6 @@ const MEAL_COLOR: Record<MealType, string> = {
 };
 const ORDER: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 
-/** The day at a glance: energy left (or over), how each meal filled it, and macros. */
 export function Summary(props: { day: Day; isToday?: boolean }) {
   const { totals, targets, unconfirmed = 0 } = props.day;
   const eaten = totals.ENERC_KCAL ?? 0;

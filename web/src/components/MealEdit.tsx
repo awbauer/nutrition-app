@@ -1,3 +1,8 @@
+/**
+ * Edit meal sheet: change a meal's time, meal type and note.
+ *
+ * Opened from a meal card's menu (MealCard.tsx). Calls PATCH /api/intake/:id (src/worker/routes/intake.ts).
+ */
 import { useState } from 'preact/hooks';
 import { api, type Intake, type MealType } from '../api';
 import { MEALS, MEAL_LABEL } from '../format';
@@ -9,7 +14,6 @@ function toLocalInput(iso: string): string {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
-/** Edit a meal's time, type and note. */
 export function MealEdit(props: { meal: Intake; onSaved: (m: Intake) => void }) {
   const [when, setWhen] = useState(toLocalInput(props.meal.occurrence_at));
   const [type, setType] = useState<MealType>(props.meal.meal_type);

@@ -1,3 +1,10 @@
+/**
+ * Today screen: the day's summary, weigh-in, repeat-yesterday shortcuts and meals, with day-by-day navigation.
+ *
+ * Calls GET /api/day/:date (src/worker/routes/day.ts) for the day and the one before, and POST /api/intake/:id/copy
+ * to repeat a meal. Block order is the home_blocks setting; wide screens give meals their own column. Owns the
+ * log sheet (app.tsx opens it with an `open-log` event) and reloads as meals finish (analysis.ts) or sync (queue.ts).
+ */
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { onIntakeSettled, watch } from '../analysis';

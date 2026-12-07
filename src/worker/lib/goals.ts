@@ -1,3 +1,9 @@
+/**
+ * Nutrition and body-weight goals: which are in effect on a date, and daily targets derived from them.
+ *
+ * balanceTargets fills blank macro and fiber targets around the given ones (benchmark energy split,
+ * 14 g fiber per 1,000 kcal); targetsFromGoals is what the day, range, summary and export views use.
+ */
 export interface GoalRow {
   id: string;
   type: 'energy' | 'protein' | 'fat' | 'carbs' | 'fiber' | 'body-weight';

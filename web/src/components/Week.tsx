@@ -1,3 +1,9 @@
+/**
+ * Week screen: daily calorie average against target, protein, streak, daily bars split by macro, and weight trend.
+ *
+ * Calls GET /api/summary?end= (src/worker/routes/progress.ts). The average leaves out today until it's over.
+ * The weight trend card is WeightTrend in Weight.tsx.
+ */
 import { toast } from '../toast';
 import { ChevronLeft, ChevronRight } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';

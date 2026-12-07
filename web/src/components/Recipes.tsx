@@ -1,3 +1,10 @@
+/**
+ * Foods screen (Favorites, Recipes, My foods tabs) and recipes: the recipe list, details, and Save as recipe.
+ *
+ * Calls GET/POST /api/recipes and PUT/DELETE /api/recipes/:id (src/worker/routes/recipes.ts). A new recipe is read
+ * as a batch through the log sheet (LogSheet.tsx). A meal's "Save as recipe" (MealCard.tsx) turns its items into
+ * ingredients and the meal leaves the log. Recipe picks sit at the top of the log sheet.
+ */
 import { ChefHat, Minus, Plus, Trash2 } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 import { api, type Favorite, type Intake, type Recipe } from '../api';
@@ -211,7 +218,6 @@ const HEAD: Record<Section, { eyebrow: string; title: string; add: string }> = {
 };
 const sectionFromHash = (): Section => (location.hash === '#my-foods' ? 'mine' : 'favorites');
 
-/** The Foods screen: favorites, recipes with their per-serving numbers, and your own foods. */
 export function RecipesView(props: { today: string }) {
   const list = useRecipes();
   const [open, setOpen] = useState<Recipe | null>(null);
