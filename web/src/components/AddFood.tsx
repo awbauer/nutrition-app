@@ -54,6 +54,9 @@ export function AddFood(props: {
   const [saving, setSaving] = useState(false);
   const [creating, setCreating] = useState(false);
   const seq = useRef(0);
+  // A food (or another version) is loading: its numbers aren't on screen yet, so it can't be logged.
+  const openSeq = useRef(0);
+  const [opening, setOpening] = useState(false);
   // Opened from Recent / Frequent: start on that food with the amount used last time.
   const [label, setLabel] = useState<string | undefined>(props.initial?.name);
   useEffect(() => {
@@ -101,13 +104,22 @@ export function AddFood(props: {
   }
 
   async function chooseVariant(g: VariantGroup<UsdaHit | FatSecretHit>, at: number) {
-    if (await open({ kind: 'usda', hit: g.variants[at]!.hit })) setGroup({ group: g, at });
+    // Show the tapped version as chosen right away; go back to the one before if it fails to load.
+    const before = group;
+    setGroup({ group: g, at });
+    if ((await open({ kind: 'usda', hit: g.variants[at]!.hit })) === 'failed') setGroup(before);
   }
 
-  /** Loads a food and starts its amount at its first portion. False if it couldn't be loaded. */
-  async function open(h: Exclude<Hit, { kind: 'group' }>): Promise<boolean> {
+  /**
+   * Loads a food and starts its amount at its first portion. A load overtaken by a later one
+   * (two versions tapped quickly) is dropped, so the last tap wins.
+   */
+  async function open(h: Exclude<Hit, { kind: 'group' }>): Promise<'opened' | 'stale' | 'failed'> {
+    const n = ++openSeq.current;
+    setOpening(true);
     try {
       const food = h.kind === 'local' ? h.food : await api.get<Food>(h.hit.source === 'fatsecret' ? `/foods/fatsecret/${h.hit.sourceId}` : `/foods/fdc/${h.hit.sourceId}`);
+      if (n !== openSeq.current) return 'stale';
       // Something you've had before: keep what you usually call it.
       const yours = h.kind === 'local' ? h.food.history?.names[0] : undefined;
       setLabel(yours && yours.toLowerCase() !== food.name.toLowerCase() ? yours : undefined);
@@ -122,15 +134,18 @@ export function AddFood(props: {
         setAmount(exact === 'oz' ? 3.5 : 100);
         setUnit(exact);
       }
-      return true;
+      return 'opened';
     } catch (e) {
+      if (n !== openSeq.current) return 'stale';
       toast.error(e);
-      return false;
+      return 'failed';
+    } finally {
+      if (n === openSeq.current) setOpening(false);
     }
   }
 
   async function save() {
-    if (!picked || !(amount > 0)) return;
+    if (!picked || opening || !(amount > 0)) return;
     setSaving(true);
     try {
       if (props.onFavorite) {
@@ -179,7 +194,7 @@ export function AddFood(props: {
       <div class="flex flex-col gap-4">
         {/* Opened on a quick pick there are no results to go back to (the sheet has its own Back). */}
         {!label && (
-          <button class="self-start text-sm text-accent-ink" onClick={() => setPicked(null)}>
+          <button class="self-start text-sm text-accent-ink" onClick={() => ((openSeq.current += 1), setOpening(false), setPicked(null))}>
             ← Back to results
           </button>
         )}
@@ -234,7 +249,7 @@ export function AddFood(props: {
             ))}
           </div>
         )}
-        <button class="btn-primary w-full py-3" disabled={saving || !(amount > 0)} onClick={save}>
+        <button class="btn-primary w-full py-3" disabled={saving || opening || !(amount > 0)} onClick={save}>
           {saving ? 'Saving…' : props.onFavorite ? 'Add to favorites' : props.intakeId ? 'Add to meal' : 'Log food'}
         </button>
       </div>
