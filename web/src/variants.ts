@@ -17,7 +17,7 @@ export interface Variant<H> {
   /** What tells this version apart: "8-Inch French Bread", "Unwich". */
   label: string;
   hit: H;
-  /** kcal in one serving (its first portion), when it has one. */
+  /** kcal in the portion the version opens at (its first portion, all of it), when it has one. */
   kcal: number | null;
 }
 
@@ -38,7 +38,8 @@ export function servingKcal(h: VariantHit): number | null {
   const kcal = h.nutrients.find((n) => n.code === 'ENERC_KCAL')?.value;
   const p = h.portions[0];
   if (kcal == null || !p) return null;
-  return Math.round((kcal * p.grams) / p.amount / 100);
+  // `grams` is the whole portion ("2 pieces" = 100 g), and picking a version starts at that portion.
+  return Math.round((kcal * p.grams) / 100);
 }
 
 /**
