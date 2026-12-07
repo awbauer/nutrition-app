@@ -10,8 +10,9 @@ import { FavoriteStar } from './FavoriteStar';
 import { saveFavorite } from '../favorites';
 import { CustomFoodForm } from './MyFoods';
 import { fromUcum, sizesFor, toGrams } from '../../../src/worker/lib/units';
+import { groupVariants, isGroup, type VariantGroup } from '../variants';
 
-type Hit = { kind: 'local'; food: Food } | { kind: 'usda'; hit: UsdaHit | FatSecretHit };
+type Hit = { kind: 'local'; food: Food } | { kind: 'usda'; hit: UsdaHit | FatSecretHit } | { kind: 'group'; group: VariantGroup<UsdaHit | FatSecretHit> };
 
 const per100 = (n: { code: string; value: number }[], code: string) => n.find((x) => x.code === code)?.value;
 
@@ -45,6 +46,8 @@ export function AddFood(props: {
   const [hits, setHits] = useState<Hit[]>([]);
   const [loading, setLoading] = useState(false);
   const [picked, setPicked] = useState<Food | null>(null);
+  // Picked from a group of versions ("Beach Club" on French bread, wheat, as an Unwich): the choice of version.
+  const [group, setGroup] = useState<{ group: VariantGroup<UsdaHit | FatSecretHit>; at: number } | null>(null);
   const [amount, setAmount] = useState(100);
   const [unit, setUnit] = useState('g');
   const [meal, setMeal] = useState<MealType>(props.defaultMeal ?? 'snack');
@@ -77,7 +80,9 @@ export function AddFood(props: {
         if (n !== seq.current) return;
         setHits([
           ...[...(r.history ?? []), ...r.local].map((food) => ({ kind: 'local' as const, food })),
-          ...interleave(r.usda, r.fatsecret ?? []).map((hit) => ({ kind: 'usda' as const, hit })),
+          ...groupVariants(interleave<UsdaHit | FatSecretHit, FatSecretHit>(r.usda, r.fatsecret ?? [])).map((x) =>
+            isGroup(x) ? { kind: 'group' as const, group: x } : { kind: 'usda' as const, hit: x },
+          ),
         ]);
         if (r.usda_error) toast.info('Food database unavailable; showing saved foods only.', { id: 'usda' });
       } catch (e) {
@@ -90,6 +95,17 @@ export function AddFood(props: {
   }, [q]);
 
   async function choose(h: Hit) {
+    if (h.kind === 'group') return chooseVariant(h.group, 0);
+    setGroup(null);
+    return open(h);
+  }
+
+  async function chooseVariant(g: VariantGroup<UsdaHit | FatSecretHit>, at: number) {
+    if (await open({ kind: 'usda', hit: g.variants[at]!.hit })) setGroup({ group: g, at });
+  }
+
+  /** Loads a food and starts its amount at its first portion. False if it couldn't be loaded. */
+  async function open(h: Exclude<Hit, { kind: 'group' }>): Promise<boolean> {
     try {
       const food = h.kind === 'local' ? h.food : await api.get<Food>(h.hit.source === 'fatsecret' ? `/foods/fatsecret/${h.hit.sourceId}` : `/foods/fdc/${h.hit.sourceId}`);
       // Something you've had before: keep what you usually call it.
@@ -106,8 +122,10 @@ export function AddFood(props: {
         setAmount(exact === 'oz' ? 3.5 : 100);
         setUnit(exact);
       }
+      return true;
     } catch (e) {
       toast.error(e);
+      return false;
     }
   }
 
@@ -167,13 +185,26 @@ export function AddFood(props: {
         )}
         <div class="flex items-start gap-2">
           <div class="min-w-0 flex-1">
-            <h3 class="display text-lg font-semibold">{label ?? picked.name}</h3>
+            <h3 class="display text-lg font-semibold">{label ?? group?.group.name ?? picked.name}</h3>
             {label && label.toLowerCase() !== picked.name.toLowerCase() && <p class="text-sm text-ink-2">{picked.name}</p>}
             {picked.brand && <p class="text-sm text-ink-2">{picked.brand}</p>}
           </div>
           {/* Stars it with the amount chosen below. */}
           {amount > 0 && !props.onFavorite && <FavoriteStar name={label ?? picked.name} food_id={picked.id} amount={amount} unit={unit} size={22} class="-mr-2 -mt-1" />}
         </div>
+        {group && (
+          <div class="flex flex-col gap-2">
+            <p class="text-xs text-ink-2">Version</p>
+            <div class="flex flex-wrap gap-2">
+              {group.group.variants.map((v, i) => (
+                <button class={i === group.at ? 'chip-on' : 'chip'} aria-pressed={i === group.at} onClick={() => i !== group.at && chooseVariant(group.group, i)}>
+                  {v.label}
+                  {v.kcal != null && <span class="ml-1 tabular-nums opacity-70">{v.kcal.toLocaleString()} kcal</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <AmountEditor
           category={picked.category}
           name={[label ?? '', picked.name]}
@@ -224,6 +255,25 @@ export function AddFood(props: {
       {loading && hits.length === 0 && <p class="text-sm text-ink-2">Searching…</p>}
       <ul class="flex flex-col divide-y divide-line">
         {hits.map((h) => {
+          if (h.kind === 'group') {
+            const kcals = h.group.variants.flatMap((v) => (v.kcal != null ? [v.kcal] : []));
+            const [lo, hi] = [Math.min(...kcals), Math.max(...kcals)];
+            return (
+              <li>
+                <button class="flex w-full items-center gap-3 py-3 text-left" onClick={() => choose(h)}>
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate text-sm font-medium">{h.group.name}</p>
+                    <p class="truncate text-xs text-ink-2">
+                      FatSecret · {h.group.brand} · {h.group.variants.length} versions
+                    </p>
+                  </div>
+                  {kcals.length > 0 && (
+                    <span class="shrink-0 text-xs text-ink-2 tabular-nums">{lo === hi ? lo.toLocaleString() : `${lo.toLocaleString()}–${hi.toLocaleString()}`} kcal</span>
+                  )}
+                </button>
+              </li>
+            );
+          }
           const past = h.kind === 'local' ? h.food.history : undefined;
           const name = past?.names[0] ?? (h.kind === 'local' ? h.food.name : h.hit.name);
           const brand = h.kind === 'local' ? h.food.brand : h.hit.brand;
@@ -256,7 +306,7 @@ export function AddFood(props: {
           );
         })}
       </ul>
-      {hits.some((h) => (h.kind === 'usda' && h.hit.source === 'fatsecret') || (h.kind === 'local' && h.food.source === 'fatsecret')) && (
+      {hits.some((h) => h.kind === 'group' || (h.kind === 'usda' && h.hit.source === 'fatsecret') || (h.kind === 'local' && h.food.source === 'fatsecret')) && (
         <div class="text-center">
           <FatSecretCredit />
         </div>
