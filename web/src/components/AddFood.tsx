@@ -48,6 +48,8 @@ export function AddFood(props: {
   const [picked, setPicked] = useState<Food | null>(null);
   // Picked from a group of versions ("Beach Club" on French bread, wheat, as an Unwich): the choice of version.
   const [group, setGroup] = useState<{ group: VariantGroup<UsdaHit | FatSecretHit>; at: number } | null>(null);
+  // The version whose numbers are on screen; `group` can run ahead of it while a tapped version loads.
+  const loadedGroup = useRef<{ group: VariantGroup<UsdaHit | FatSecretHit>; at: number } | null>(null);
   const [amount, setAmount] = useState(100);
   const [unit, setUnit] = useState('g');
   const [meal, setMeal] = useState<MealType>(props.defaultMeal ?? 'snack');
@@ -98,16 +100,20 @@ export function AddFood(props: {
   }, [q]);
 
   async function choose(h: Hit) {
+    loadedGroup.current = null;
     if (h.kind === 'group') return chooseVariant(h.group, 0);
     setGroup(null);
     return open(h);
   }
 
   async function chooseVariant(g: VariantGroup<UsdaHit | FatSecretHit>, at: number) {
-    // Show the tapped version as chosen right away; go back to the one before if it fails to load.
-    const before = group;
-    setGroup({ group: g, at });
-    if ((await open({ kind: 'usda', hit: g.variants[at]!.hit })) === 'failed') setGroup(before);
+    // Show the tapped version as chosen right away. If it fails to load, go back to the version
+    // whose numbers are on screen, not the last one tapped (that may have been overtaken).
+    const choice = { group: g, at };
+    setGroup(choice);
+    const r = await open({ kind: 'usda', hit: g.variants[at]!.hit });
+    if (r === 'opened') loadedGroup.current = choice;
+    else if (r === 'failed') setGroup(loadedGroup.current);
   }
 
   /**
