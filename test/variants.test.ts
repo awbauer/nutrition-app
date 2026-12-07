@@ -56,5 +56,7 @@ describe('restaurant item versions', () => {
   it('works out a serving from the first portion', () => {
     expect(servingKcal(hit('x', 790))).toBe(790);
     expect(servingKcal({ ...hit('x', 790), portions: [] })).toBeNull();
+    // A "2 pieces" portion of 100 g at 300 kcal/100 g opens at 300 kcal, so that's what it shows.
+    expect(servingKcal({ ...hit('x', 300, { grams: 100 }), portions: [{ grams: 100, amount: 2 }] })).toBe(300);
   });
 });
