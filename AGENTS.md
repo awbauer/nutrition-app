@@ -80,4 +80,6 @@ npm run db:migrate:local
 npm run dev           # build + wrangler dev
 ```
 
+**Before searching the tree, read [docs/code-map.md](docs/code-map.md)**: where each feature lives, food-database quirks, and how to debug production (logs, D1, replaying a model call). If you had to go looking for something it doesn't cover, add it there in the same PR or a follow-up.
+
 See [README.md](README.md) for architecture, deploy setup and how updates reach the installed app, and [docs/spec.md](docs/spec.md) for the original spec. Work is tracked in GitHub issues.
