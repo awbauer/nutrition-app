@@ -55,7 +55,7 @@ export async function oauthSignature(method: string, url: string, params: Record
 }
 
 // ---- response shapes (numbers arrive as strings; one result may arrive as an object, not an array) ----
-interface FsServing {
+export interface FsServing {
   serving_id?: string;
   serving_description?: string;
   metric_serving_amount?: string;
@@ -116,14 +116,39 @@ function servingGrams(s: FsServing, drink = false): number | null {
 }
 
 /**
+ * Share of a restaurant serving's weight that is protein, carbs and fat; the rest is mostly water.
+ * Taken from chains that publish weights: a Big Mac is 0.47 (104 g of 219 g), a Crunchwrap Supreme
+ * 0.43, a bowl of Panera's broccoli cheddar soup 0.18.
+ */
+const SOLIDS_SHARE = { soup: 0.18, other: 0.45 } as const;
+
+/**
+ * A guessed weight for a serving FatSecret gives no weight for (most Jimmy John's, Taco Bell and
+ * Chipotle items are just "1 serving"). The serving's own nutrients are exact; only grams are guessed,
+ * so logging "1 sandwich" is exact and only a gram amount leans on the guess. Null for drinks (mostly
+ * water, so macros say nothing about volume) and servings without calories or macros.
+ */
+export function estimatedServingGrams(s: FsServing, kind: string): number | null {
+  if (num(s.calories) == null) return null;
+  const solids = (num(s.protein) ?? 0) + (num(s.carbohydrate) ?? 0) + (num(s.fat) ?? 0);
+  if (!(solids > 0)) return null;
+  return Math.round(solids / (kind === 'soup' ? SOLIDS_SHARE.soup : SOLIDS_SHARE.other));
+}
+
+/**
  * Per-100 g nutrients and portions from FatSecret's servings. Nutrients come from the serving FatSecret
- * flags as default when it has a metric weight, else the first that does; foods with no metric serving
- * at all are dropped (nothing can be converted to grams).
+ * flags as default when it has a metric weight, else the first that does. A food with no metric serving
+ * at all gets an estimated weight for its servings (not drinks: those are dropped).
  */
 export function normaliseFatSecret(f: FsFood): ExternalFood | null {
   const servings = list(f.servings?.serving);
-  const drink = ['drink', 'hot-drink', 'can-drink', 'wine', 'spirit'].includes(foodKind({ name: f.food_name }));
-  const grams = (s: FsServing) => servingGrams(s, drink);
+  const kind = foodKind({ name: f.food_name });
+  // Soup in a bread bowl is mostly bread by weight, not water.
+  const weightKind = kind === 'soup' && /bread bowl/i.test(f.food_name) ? 'other' : kind;
+  const drink = ['drink', 'hot-drink', 'can-drink', 'wine', 'spirit'].includes(kind);
+  const weighed = servings.some((s) => servingGrams(s, drink) && num(s.calories) != null);
+  const estimated = !weighed && !drink;
+  const grams = (s: FsServing) => (estimated ? estimatedServingGrams(s, weightKind) : servingGrams(s, drink));
   const metric = servings.filter((s) => grams(s) && num(s.calories) != null);
   const basis = metric.find((s) => s.is_default === '1') ?? metric[0];
   if (!basis) return null;
@@ -140,8 +165,9 @@ export function normaliseFatSecret(f: FsFood): ExternalFood | null {
     const desc = (s.measurement_description ?? '').trim().toLowerCase();
     if (!desc || desc === 'g' || desc === 'ml' || desc === 'oz' || desc === 'g ' || /^\d/.test(desc)) continue;
     const units = num(s.number_of_units) ?? 1;
+    const label = s.serving_description?.trim() || `${units} ${desc}`;
     portions.push({
-      label: s.serving_description?.trim() || `${units} ${desc}`,
+      label: estimated ? `${label} (weight estimated)` : label,
       unit: desc === 'serving' ? 'serving' : normaliseUnit(desc.split(/[ ,(]/)[0]!),
       amount: units > 0 ? units : 1,
       grams: grams(s)!,

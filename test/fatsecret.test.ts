@@ -86,8 +86,47 @@ describe('FatSecret client', () => {
     expect(oz('Bacon, Gouda & Egg Sandwich')).toBeCloseTo(453.6, 1);
   });
 
-  it('drops foods with no metric serving and accepts a single serving object', () => {
+  it('keeps a restaurant item with no serving weight, guessing grams from its macros', () => {
+    const f = normaliseFatSecret({
+      food_id: '7',
+      food_name: 'Club Sandwich (8-Inch French Bread)',
+      food_type: 'Brand',
+      brand_name: 'Some Sub Shop',
+      servings: {
+        serving: {
+          serving_description: '1 serving',
+          number_of_units: '1.000',
+          measurement_description: 'serving',
+          is_default: '1',
+          calories: '790',
+          protein: '44',
+          carbohydrate: '55',
+          fat: '42',
+        },
+      },
+    })!;
+    // 141 g of protein, carbs and fat at 45% of the weight.
+    expect(f.portions).toEqual([{ label: '1 serving (weight estimated)', unit: 'serving', amount: 1, grams: 313 }]);
+    expect(f.defaultServingGrams).toBe(313);
+    const kcal = f.nutrients.find((n) => n.code === 'ENERC_KCAL')!.value;
+    // One serving still comes to exactly the listed 790 kcal.
+    expect((kcal * 313) / 100).toBeCloseTo(790, 5);
+  });
+
+  it('guesses soups as mostly water', () => {
+    const soup = normaliseFatSecret({
+      food_id: '8',
+      food_name: 'Broccoli Cheddar Soup - Bowl',
+      servings: { serving: { serving_description: '1 serving', measurement_description: 'serving', calories: '360', protein: '13', carbohydrate: '25', fat: '24' } },
+    })!;
+    expect(soup.defaultServingGrams).toBe(344);
+  });
+
+  it('drops weightless drinks and servings with nothing to go on, and accepts a single serving object', () => {
     expect(normaliseFatSecret({ food_id: '1', food_name: 'x', servings: { serving: { serving_description: '1 item', calories: '100' } } })).toBeNull();
+    expect(
+      normaliseFatSecret({ food_id: '2', food_name: 'Lemonade (Large)', servings: { serving: { serving_description: '1 serving', calories: '250', carbohydrate: '65' } } }),
+    ).toBeNull();
     const one = normaliseFatSecret({ ...DRINK, servings: { serving: (DRINK.servings!.serving as any[])[0] } });
     expect(one?.portions).toHaveLength(1);
   });
