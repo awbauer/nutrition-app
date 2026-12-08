@@ -743,6 +743,55 @@ export function buildServer(api: Api, appUrl = ''): McpServer {
     () => api('POST', '/coach/run'),
   );
 
+  // ---- meal plans (the nutritionist, working from the coach's advice) ----
+  tool(
+    'get_meal_plan',
+    {
+      title: 'Meal plan',
+      description: `The latest weekly meal plan (or one by id): the focus it was built around (from the coach's latest report), each day's planned meals with their numbers and whether they've been logged, and the plan's new recipes with ingredients and steps. Every number comes from food databases. Log a planned meal with log_planned_meal; save a new recipe with save_planned_recipe. ${NUTRIENTS_NOTE}`,
+      inputSchema: z.object({ plan_id: z.string().optional() }),
+      annotations: read,
+    },
+    ({ plan_id }) => api('GET', plan_id ? `/meal-plans/${encodeURIComponent(plan_id)}` : '/meal-plans'),
+  );
+  tool(
+    'plan_meals',
+    {
+      title: 'Draft a meal plan',
+      description:
+        "Ask the nutritionist to draft a 7-day meal plan from the coach's advice, the user's targets, and the meals, recipes and favorites they already eat, plus a few new recipes. Drafting takes a minute or two in the background: this returns the pending plan; read it with get_meal_plan.",
+      inputSchema: z.object({
+        start_date: z.string().optional().describe('YYYY-MM-DD, today (default) to a week ahead'),
+        variety: z.enum(['familiar', 'balanced', 'adventurous']).optional().describe('How many new recipes: familiar 1-2, balanced 2-4 (default), adventurous 4-6'),
+        request: z.string().max(500).optional().describe("The user's own notes: dislikes, allergies, schedule"),
+      }),
+      annotations: write,
+    },
+    (body) => api('POST', '/meal-plans', body),
+  );
+  tool(
+    'log_planned_meal',
+    {
+      title: 'Log a planned meal',
+      description: 'Log one meal from a meal plan, as planned, now (or at occurrence_at). Returns the logged meal.',
+      inputSchema: z.object({ plan_id: z.string(), meal_id: z.string(), occurrence_at: z.string().optional().describe('ISO time; defaults to now') }),
+      annotations: write,
+      card: 'meal',
+    },
+    ({ plan_id, meal_id, occurrence_at }) =>
+      api('POST', `/meal-plans/${encodeURIComponent(plan_id)}/meals/${encodeURIComponent(meal_id)}/log`, occurrence_at ? { occurrence_at } : {}),
+  );
+  tool(
+    'save_planned_recipe',
+    {
+      title: 'Save a planned recipe',
+      description: "Save one of a meal plan's new recipes to the user's recipes (optionally under another name).",
+      inputSchema: z.object({ plan_id: z.string(), recipe_id: z.string(), name: z.string().max(120).optional() }),
+      annotations: write,
+    },
+    ({ plan_id, recipe_id, name }) => api('POST', `/meal-plans/${encodeURIComponent(plan_id)}/recipes/${encodeURIComponent(recipe_id)}/save`, name ? { name } : {}),
+  );
+
   return server;
 }
 

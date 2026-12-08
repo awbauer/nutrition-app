@@ -6,6 +6,10 @@
  * matches, unanswered questions, how long after eating they log). A model then reads the digest
  * and writes the insights and coaching; it interprets the numbers, it doesn't make them up.
  *
+ * The digest also carries the week's meal plan, if one covers the day (planForCoach; plans are drafted in
+ * mealplan.ts from this same digest and the latest report), so the coach builds on the plan instead of
+ * contradicting it.
+ *
  * A report covers one log date and looks back over the day, the week and the month ending then.
  * The cron writes yesterday's report once the user's day has ended (their day cutoff, 04:00 by
  * default); "Update now" writes one for today so far, which the nightly run later replaces.
@@ -21,14 +25,14 @@ import { getSettings } from './settings';
 
 export const COACH_MODEL = '@cf/zai-org/glm-5.3';
 export const COACH_FALLBACK_MODEL = '@cf/openai/gpt-oss-120b';
-export const COACH_PROMPT_VERSION = 'coach-v2';
+export const COACH_PROMPT_VERSION = 'coach-v3';
 /** Failed nightly runs are retried on later cron ticks, this many times. */
 const MAX_ATTEMPTS = 3;
 
 const MACROS = ['ENERC_KCAL', 'PROCNT', 'CHOCDF', 'FAT', 'FIBTG', 'SUGAR', 'NA'] as const;
 const MAIN_MEALS: MealType[] = ['breakfast', 'lunch', 'dinner'];
 /** Meals bigger than this are outliers for "a typical breakfast" and for plans to repeat. */
-const BIG_MEAL_KCAL = 1000;
+export const BIG_MEAL_KCAL = 1000;
 
 export interface PeriodStats {
   from: string;
@@ -96,6 +100,20 @@ export interface Digest {
   };
   /** The last few reports' headlines and coaching, so the coach doesn't repeat itself. */
   previous_reports: { date: string; headline: string; coaching: string[] }[];
+  /** The meal plan covering the reviewed day (lib/mealplan.ts), so coach and plan don't contradict each other. */
+  meal_plan?: PlanForCoach | null;
+}
+
+export interface PlanForCoach {
+  focus: string | null;
+  from: string;
+  to: string;
+  /** Planned meals up to and including the reviewed day, and how many of them were logged from the plan. */
+  planned_so_far: number;
+  logged_from_plan: number;
+  reviewed_day: { meal_type: string; title: string; kcal: number; protein: number; logged: boolean }[];
+  /** Planned meals still to come, by name: what to point to instead of proposing a different plan. */
+  coming_up: { date: string; meal_type: string; title: string }[];
 }
 
 export interface MacroSplit {
@@ -501,6 +519,44 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
     changes,
     plans: { protein_per_meal_30d: perMeal, high_protein_meals: high, protein_bar_g: bar, top_fat_sources_week: fatSources },
     previous_reports,
+    meal_plan: await planForCoach(db, user.id, reviewed),
+  };
+}
+
+/** The latest ready meal plan that covers `reviewed`, and how it's being followed. */
+export async function planForCoach(db: D1Database, userId: string, reviewed: string): Promise<PlanForCoach | null> {
+  const plan = await db
+    .prepare(
+      `SELECT id, start_date, days, focus FROM meal_plan WHERE user_id = ? AND status = 'ready' AND start_date <= ?
+         AND date(start_date, '+' || (days - 1) || ' days') >= ? ORDER BY created_at DESC LIMIT 1`,
+    )
+    .bind(userId, reviewed, reviewed)
+    .first<{ id: string; start_date: string; days: number; focus: string | null }>();
+  if (!plan) return null;
+  const { results } = await db
+    .prepare(
+      `SELECT m.log_date, m.meal_type, m.title, m.nutrients_json, CASE WHEN i.status IS NOT NULL AND i.status != 'entered-in-error' THEN 1 ELSE 0 END AS logged
+       FROM meal_plan_meal m LEFT JOIN nutrition_intake i ON i.id = m.logged_intake_id WHERE m.plan_id = ? ORDER BY m.log_date, m.position`,
+    )
+    .bind(plan.id)
+    .all<{ log_date: string; meal_type: string; title: string; nutrients_json: string; logged: number }>();
+  const soFar = results.filter((m) => m.log_date <= reviewed);
+  return {
+    focus: plan.focus,
+    from: plan.start_date,
+    to: addDays(plan.start_date, plan.days - 1),
+    planned_so_far: soFar.length,
+    logged_from_plan: results.filter((m) => m.logged).length,
+    reviewed_day: results
+      .filter((m) => m.log_date === reviewed)
+      .map((m) => {
+        const n = JSON.parse(m.nutrients_json) as Record<string, number>;
+        return { meal_type: m.meal_type, title: m.title, kcal: Math.round(n.ENERC_KCAL ?? 0), protein: Math.round(n.PROCNT ?? 0), logged: !!m.logged };
+      }),
+    coming_up: results
+      .filter((m) => m.log_date > reviewed)
+      .slice(0, 8)
+      .map((m) => ({ date: m.log_date, meal_type: m.meal_type, title: m.title })),
   };
 }
 
@@ -526,6 +582,11 @@ What else is in the digest:
 - plans: typical protein per meal (the median over 30 days, leaving out meals over 1,000 kcal), past meals from THEIR log that hit protein_bar_g (by meal type), and this
   week's biggest fat sources. Use these for concrete plans: real meals they've eaten, by name, with their numbers.
 - previous_reports: the headlines and coaching you gave in the last few days.
+- meal_plan (when present): this week's meal plan, which the app's nutritionist built from your coaching. You and the
+  plan speak with one voice: when a coaching step is about what to eat, point to the planned meals by name (coming_up)
+  rather than proposing a different plan. Say how closely the plan is being followed (logged_from_plan of
+  planned_so_far) when it matters. If the plan isn't being followed, or following it isn't fixing the problem, say so
+  plainly and suggest drafting a new plan.
 
 Choosing the headline, in this order:
 1. A notable change (from "changes"; a new pattern; a streak that just ended) is the headline. Name what moved and by how much.

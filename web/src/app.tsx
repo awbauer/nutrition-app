@@ -27,11 +27,12 @@ type Tab = 'today' | 'week' | 'coach' | 'recipes' | 'graph' | 'settings' | 'more
 const TABS: Tab[] = ['today', 'week', 'coach', 'recipes', 'graph', 'settings', 'more'];
 /** Phone: pages reached from More (the bottom bar has room for four tabs and the log button). */
 const UNDER_MORE: Tab[] = ['recipes', 'graph', 'settings', 'more'];
-/** Tab from the URL hash; old links to #weight land on Week, where the trend now lives. */
+/** Tab from the URL hash; old links to #weight land on Week, where the trend now lives; #meal-plan opens Coach on its Meal plan tab. */
 const tabFromHash = (): Tab => {
   const h = location.hash.slice(1);
   if (h === 'weight') return 'week';
   if (h === 'my-foods') return 'recipes';
+  if (h === 'meal-plan') return 'coach';
   return TABS.includes(h as Tab) ? (h as Tab) : 'today';
 };
 
@@ -78,6 +79,8 @@ export function App() {
   // Settings (time zone, day cutoff, units) may have changed on another device.
   useRefreshOnReturn(() => loadMe());
   useEffect(() => {
+    // Coach keeps #meal-plan while its Meal plan tab is open, so a reload stays there.
+    if (tab === 'coach' && location.hash === '#meal-plan') return;
     history.replaceState(null, '', `#${tab}`);
   }, [tab]);
   useEffect(() => {

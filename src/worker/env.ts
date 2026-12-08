@@ -12,8 +12,8 @@ export interface Env {
   MEDIA: R2Bucket;
   AI: Ai;
   ASSETS: Fetcher;
-  /** Background AI jobs (optional: without it, jobs run in waitUntil). */
-  JOBS?: Queue<{ intakeId: string; userId: string }>;
+  /** Background AI jobs: meals to read, and meal plans to draft (optional: without it, jobs run in waitUntil). */
+  JOBS?: Queue<{ intakeId: string; userId: string } | { kind: 'meal_plan'; planId: string; userId: string }>;
   /** Foods each user has eaten, embedded for search by meaning (optional: search falls back to words). */
   HISTORY?: VectorizeIndex;
   ACCESS_TEAM_DOMAIN?: string;

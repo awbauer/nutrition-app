@@ -1,7 +1,8 @@
 /**
  * Background AI processing. POST /api/intake saves the meal as `preparation` and returns at once;
  * this job (run from a Cloudflare Queue, or waitUntil as a fallback) reads the media, calls the
- * models, matches foods and fills the meal in.
+ * models, matches foods and fills the meal in. The same queue carries meal plans to draft
+ * (`kind: 'meal_plan'`, processed in mealplan.ts); messages without a kind are meals.
  */
 import { refreshHistory } from './history';
 import type { Env, User } from '../env';
@@ -12,6 +13,7 @@ import type { MealType } from './intake';
 import { mergeDraft, resolveTarget, type MergeSpec } from './merge';
 import { buildPending, finishDraft, materialise } from './pipeline';
 import { listFavorites } from './favorites';
+import { processPlan, type PlanJobMessage } from './mealplan';
 import { recipeNames, saveRecipe } from './recipes';
 import { getSettings, type Settings } from './settings';
 
@@ -19,6 +21,10 @@ export interface JobMessage {
   intakeId: string;
   userId: string;
 }
+
+/** Everything on the jobs queue. */
+export type QueueMessage = JobMessage | PlanJobMessage;
+const isPlan = (m: QueueMessage): m is PlanJobMessage => 'kind' in m && m.kind === 'meal_plan';
 
 /** Stored in pending_json while the meal is in `preparation`. */
 export interface JobState {
@@ -192,16 +198,28 @@ export async function failStaleJobs(env: Env, now = new Date()): Promise<number>
   return r.meta.changes ?? 0;
 }
 
-/** Queue consumer: one message per meal; retried by the queue, error recorded on the last attempt. */
-export async function consume(batch: MessageBatch<JobMessage>, env: Env, maxRetries: number): Promise<void> {
+/** Queue consumer: one message per meal or plan; retried by the queue, error recorded on the last attempt. */
+export async function consume(batch: MessageBatch<QueueMessage>, env: Env, maxRetries: number): Promise<void> {
   await Promise.all(
     batch.messages.map(async (m) => {
+      const body = m.body;
+      if (isPlan(body)) {
+        try {
+          await processPlan(env, body, m.attempts > maxRetries);
+          m.ack();
+        } catch (e) {
+          console.error('meal plan job error', body.planId, e);
+          if (m.attempts > maxRetries) m.ack();
+          else m.retry({ delaySeconds: 15 * m.attempts });
+        }
+        return;
+      }
       try {
-        await processIntake(env, m.body, m.attempts > maxRetries);
+        await processIntake(env, body, m.attempts > maxRetries);
         m.ack();
-        await refreshHistory(env, m.body.userId).catch((e) => console.warn('history refresh failed', (e as Error).message));
+        await refreshHistory(env, body.userId).catch((e) => console.warn('history refresh failed', (e as Error).message));
       } catch (e) {
-        console.error('intake job error', m.body.intakeId, e);
+        console.error('intake job error', body.intakeId, e);
         if (m.attempts > maxRetries) m.ack();
         else m.retry({ delaySeconds: 15 * m.attempts });
       }

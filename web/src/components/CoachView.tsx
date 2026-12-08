@@ -1,5 +1,6 @@
 /**
- * Coach screen: the AI coach's report on your last day, week and month, with the week's stats and earlier reports.
+ * Coach screen: the AI coach's report on your last day, week and month, with the week's stats and earlier reports,
+ * and the Meal plan tab (MealPlan.tsx), the nutritionist's week of meals built on the coach's advice (#meal-plan opens it).
  *
  * Calls GET /api/coach, GET /api/coach/:date and POST /api/coach/run for "Update now" (src/worker/routes/coach.ts;
  * reports are written by src/worker/lib/coach.ts each morning). A 409 means a report is already being written.
@@ -10,6 +11,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError } from '../api';
 import { dayLabel, kcal } from '../format';
 import { toast } from '../toast';
+import { MealPlanView } from './MealPlan';
 import { Sheet } from './Sheet';
 
 interface PeriodStats {
@@ -63,6 +65,17 @@ interface ListItem {
 }
 
 export function CoachView() {
+  const [view, setView] = useState<'report' | 'plan'>(location.hash === '#meal-plan' ? 'plan' : 'report');
+  const show = (v: 'report' | 'plan') => {
+    setView(v);
+    history.replaceState(null, '', v === 'plan' ? '#meal-plan' : '#coach');
+    scrollTo({ top: 0 });
+  };
+  useEffect(() => {
+    const onHash = () => setView(location.hash === '#meal-plan' ? 'plan' : 'report');
+    addEventListener('hashchange', onHash);
+    return () => removeEventListener('hashchange', onHash);
+  }, []);
   const [data, setData] = useState<{ today: string; latest: Stored | null; reports: ListItem[] } | null>(null);
   const [shown, setShown] = useState<Stored | null>(null);
   const [running, setRunning] = useState(false);
@@ -103,13 +116,24 @@ export function CoachView() {
           <p class="eyebrow">Insights & coaching</p>
           <h1 class="display mt-0.5 text-[2.1rem] leading-none font-semibold">Coach</h1>
         </div>
-        <button class="btn-ghost shrink-0 px-3.5 py-2 text-sm" onClick={run} disabled={running || !data}>
-          <RefreshCw size={16} class={running ? 'animate-spin' : ''} /> {running ? 'Thinking…' : 'Update now'}
-        </button>
+        {view === 'report' && (
+          <button class="btn-ghost shrink-0 px-3.5 py-2 text-sm" onClick={run} disabled={running || !data}>
+            <RefreshCw size={16} class={running ? 'animate-spin' : ''} /> {running ? 'Thinking…' : 'Update now'}
+          </button>
+        )}
       </header>
+      <div class="segmented w-full max-w-xs" role="tablist" aria-label="Coach">
+        <button class="seg" role="tab" aria-pressed={view === 'report'} aria-selected={view === 'report'} onClick={() => show('report')}>
+          Report
+        </button>
+        <button class="seg" role="tab" aria-pressed={view === 'plan'} aria-selected={view === 'plan'} onClick={() => show('plan')}>
+          Meal plan
+        </button>
+      </div>
+      {view === 'plan' && <MealPlanView onShowReport={() => show('report')} />}
 
-      {!data && <div class="card h-56 animate-pulse" />}
-      {data && !shown && (
+      {view === 'report' && !data && <div class="card h-56 animate-pulse" />}
+      {view === 'report' && data && !shown && (
         <div class="card flex flex-col items-center gap-3 px-6 py-10 text-center">
           <Sparkles size={40} strokeWidth={1.5} class="text-faint" aria-hidden="true" />
           <p class="display text-xl font-semibold">Your first report is on its way</p>
@@ -122,9 +146,9 @@ export function CoachView() {
           </button>
         </div>
       )}
-      {shown && <ReportView stored={shown} label={label(shown)} />}
+      {view === 'report' && shown && <ReportView stored={shown} label={label(shown)} onPlan={() => show('plan')} />}
 
-      {data && data.reports.filter((r) => r.log_date !== shown?.log_date && r.status === 'ready').length > 0 && (
+      {view === 'report' && data && data.reports.filter((r) => r.log_date !== shown?.log_date && r.status === 'ready').length > 0 && (
         <section class="flex flex-col gap-2">
           <p class="eyebrow">Earlier reports</p>
           <ul class="card divide-y divide-line">
@@ -151,7 +175,7 @@ export function CoachView() {
   );
 }
 
-function ReportView(props: { stored: Stored; label: string; compact?: boolean }) {
+function ReportView(props: { stored: Stored; label: string; compact?: boolean; onPlan?: () => void }) {
   const { report: r, digest: d, status } = props.stored;
   if (status === 'pending') return <div class="card h-56 animate-pulse" aria-label="Writing your report" />;
   if (status === 'failed' || !r || !d)
@@ -180,6 +204,11 @@ function ReportView(props: { stored: Stored; label: string; compact?: boolean })
               </li>
             ))}
           </ol>
+          {props.onPlan && (
+            <button class="flex items-center gap-1 self-start text-sm font-semibold text-accent-ink" onClick={props.onPlan}>
+              Plan this week's meals around this <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          )}
         </section>
       )}
 

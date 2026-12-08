@@ -242,3 +242,51 @@ export const HOME_BLOCKS = ['summary', 'weight', 'repeat', 'meals'] as const;
 export type HomeBlock = (typeof HOME_BLOCKS)[number];
 /** The saved order with any blocks it doesn't mention appended. */
 export const homeOrder = (saved?: HomeBlock[] | null): HomeBlock[] => [...(saved ?? []), ...HOME_BLOCKS.filter((b) => !saved?.includes(b))];
+
+// ---- meal plans (GET /meal-plans; mirrors PlanView in src/worker/lib/mealplan.ts) ----
+export type PlanVariety = 'familiar' | 'balanced' | 'adventurous';
+export interface PlanItemRef {
+  food_id?: string;
+  amount: number;
+  unit: string;
+  grams?: number;
+  display_name?: string;
+}
+export type PlanComponent =
+  | { kind: 'familiar'; source: 'recipe' | 'favorite' | 'meal'; name: string; times_60d: number; servings: number; items: PlanItemRef[] }
+  | { kind: 'recipe'; recipe_id: string; name: string; servings: number };
+export interface PlanMeal {
+  id: string;
+  log_date: string;
+  meal_type: MealType;
+  title: string;
+  why: string | null;
+  is_new: boolean;
+  components: PlanComponent[];
+  nutrients: Record<string, number>;
+  logged: { intake_id: string; at: string } | null;
+}
+export interface PlanRecipe {
+  id: string;
+  name: string;
+  description: string | null;
+  servings: number;
+  steps: string[];
+  ingredients: { display_name: string; food_id: string; food_name: string; amount: number; unit: string; grams: number; estimated: boolean }[];
+  per_serving: Record<string, number>;
+  saved_recipe_id: string | null;
+}
+export interface MealPlan {
+  id: string;
+  start_date: string;
+  end_date: string;
+  status: 'pending' | 'ready' | 'failed';
+  created_at: string;
+  error: string | null;
+  options: { variety: PlanVariety; request: string | null } | null;
+  focus: string | null;
+  coach: { report_date: string; headline: string } | null;
+  targets: Record<string, number>;
+  recipes: PlanRecipe[];
+  days: { date: string; totals: Record<string, number>; meals: PlanMeal[] }[];
+}
