@@ -19,6 +19,7 @@ import { foods } from './routes/foods';
 import { graph } from './routes/graph';
 import { intake } from './routes/intake';
 import { items } from './routes/items';
+import { mealPlans } from './routes/mealplan';
 import { progress } from './routes/progress';
 import { push } from './routes/push';
 import { recipes } from './routes/recipes';
@@ -49,7 +50,7 @@ app.onError(async (err, c) => {
 const api = new Hono<AppEnv>();
 api.use('*', requireUser);
 // Logging, editing or deleting food changes what "foods you've eaten" search can find.
-const CHANGES_HISTORY = /^\/api\/(intake|item|recipes|foods)(\/|$)/;
+const CHANGES_HISTORY = /^\/api\/(intake|item|recipes|foods|meal-plans)(\/|$)/;
 api.use('*', async (c, next) => {
   await next();
   if (c.req.method === 'GET' || c.res.status >= 400 || !CHANGES_HISTORY.test(c.req.path)) return;
@@ -61,8 +62,9 @@ api.use('*', async (c, next) => {
   }
 });
 // The meal change log: snapshot the meal before a change and diff it after (lib/events.ts). AI parses,
-// answers and searches are recorded where they happen; /answers and /retry are left to them.
-const CHANGES_MEAL = /^\/api\/(intake|item)(\/|$)/;
+// answers and searches are recorded where they happen; /answers and /retry are left to them. Logging a
+// planned meal creates a meal too (it answers with the meal, like POST /api/intake).
+const CHANGES_MEAL = /^\/api\/(intake|item)(\/|$)|^\/api\/meal-plans\/[^/]+\/meals\/[^/]+\/log$/;
 const SELF_RECORDED = /\/(answers|retry)$/;
 api.use('*', async (c, next) => {
   if (c.req.method === 'GET' || !CHANGES_MEAL.test(c.req.path) || SELF_RECORDED.test(c.req.path)) return next();
@@ -135,6 +137,7 @@ api.route('/coach', coach);
 api.route('/intake', intake);
 api.route('/item', items);
 api.route('/recipes', recipes);
+api.route('/meal-plans', mealPlans);
 api.notFound((c) => c.json({ error: 'not found' }, 404));
 
 app.route('/api', api);

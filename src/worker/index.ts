@@ -1,5 +1,5 @@
 /**
- * Worker entry point: fetch (OAuth for /mcp, everything else to the Hono app), queue consumer, cron.
+ * Worker entry point: fetch (OAuth for /mcp, everything else to the Hono app), queue consumer (meals and meal plans), cron.
  *
  * The scheduled handler sends meal reminders, fails stuck AI jobs, writes the nightly Coach reports
  * and refreshes the "foods you've eaten" index.
@@ -8,7 +8,7 @@ import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
 import { app } from './app';
 import { mcpApiHandler } from './mcp';
 import type { Env } from './env';
-import { consume, failStaleJobs, type JobMessage } from './lib/jobs';
+import { consume, failStaleJobs, type QueueMessage } from './lib/jobs';
 import { runDueReports } from './lib/coach';
 import { refreshAllHistory } from './lib/history';
 import { dispatchReminders } from './lib/reminders';
@@ -46,7 +46,7 @@ export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext) {
     return providerFor(new URL(request.url).origin).fetch(request, env, ctx);
   },
-  async queue(batch: MessageBatch<JobMessage>, env: Env) {
+  async queue(batch: MessageBatch<QueueMessage>, env: Env) {
     await consume(batch, env, JOB_MAX_RETRIES);
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
@@ -81,4 +81,4 @@ export default {
       ),
     );
   },
-} satisfies ExportedHandler<Env, JobMessage>;
+} satisfies ExportedHandler<Env, QueueMessage>;
