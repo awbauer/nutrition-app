@@ -411,19 +411,26 @@ async function writePlan(env: Env, model: string, brief: PlanBrief): Promise<Pla
 
 export interface PlanIngredient {
   display_name: string;
-  food_id: string;
-  food_name: string;
+  /** Null when no food database had it: listed so the recipe is complete, but left out of every number. */
+  food_id: string | null;
+  food_name: string | null;
   amount: number;
   unit: string;
-  grams: number;
-  /** No database match: the matcher's estimate, flagged like an estimated logged item. */
-  estimated: boolean;
+  grams: number | null;
 }
 
-/** Match every new ingredient to a food (once per name across the plan) and weigh it. */
+/** Matched ingredients only, as item references: what a planned recipe logs or saves. */
+export const ingredientRefs = (ings: PlanIngredient[]): ItemRef[] =>
+  ings.flatMap((i) => (i.food_id && i.grams ? [{ food_id: i.food_id, amount: i.amount, unit: i.unit, grams: i.grams, display_name: i.display_name }] : []));
+
+/**
+ * Match every new ingredient to a food (once per name across the plan) and weigh it. The model's
+ * kcal_per_100g only steers the matcher's plausibility check: when the matcher falls back to an estimate,
+ * the ingredient stays unmatched rather than letting the model's number into the plan.
+ */
 export async function resolveIngredients(env: Env, userId: string, recipes: DraftRecipe[]): Promise<Map<string, { ingredients: PlanIngredient[]; totals: Macros }>> {
   const names = [...new Map(recipes.flatMap((r) => r.ingredients.map((i) => [normName(i.name), i] as const))).values()];
-  const matched = new Map<string, { food: FoodRecord; estimated: boolean } | null>();
+  const matched = new Map<string, FoodRecord | null>();
   for (const part of chunks(names, MATCH_CONCURRENCY))
     await Promise.all(
       part.map(async (i) => {
@@ -433,7 +440,7 @@ export async function resolveIngredients(env: Env, userId: string, recipes: Draf
             search_terms: [i.name],
             ...(i.kcal_per_100g != null ? { estimate_per_100g: { kcal: i.kcal_per_100g } } : {}),
           });
-          matched.set(normName(i.name), { food: m.food, estimated: m.via === 'estimate' });
+          matched.set(normName(i.name), m.via === 'estimate' ? null : m.food);
         } catch (e) {
           console.warn('meal plan: ingredient not matched', i.name, (e as Error).message);
           matched.set(normName(i.name), null);
@@ -445,14 +452,17 @@ export async function resolveIngredients(env: Env, userId: string, recipes: Draf
     const ingredients: PlanIngredient[] = [];
     const totals: Macros = {};
     for (const i of r.ingredients) {
-      const m = matched.get(normName(i.name));
-      if (!m) continue;
-      const grams = toGrams(i.amount, i.unit, { ...m.food, name: [i.name, m.food.name] }).grams;
-      if (!(grams > 0)) continue;
-      ingredients.push({ display_name: i.name, food_id: m.food.id, food_name: m.food.name, amount: i.amount, unit: i.unit, grams: round(grams, 1), estimated: m.estimated });
-      sum(totals, foodMacros(m.food, grams));
+      const food = matched.get(normName(i.name));
+      const grams = food ? toGrams(i.amount, i.unit, { ...food, name: [i.name, food.name] }).grams : 0;
+      if (!food || !(grams > 0)) {
+        ingredients.push({ display_name: i.name, food_id: null, food_name: null, amount: i.amount, unit: i.unit, grams: null });
+        continue;
+      }
+      ingredients.push({ display_name: i.name, food_id: food.id, food_name: food.name, amount: i.amount, unit: i.unit, grams: round(grams, 1) });
+      sum(totals, foodMacros(food, grams));
     }
-    if (ingredients.length) out.set(r.key, { ingredients, totals });
+    // A recipe with nothing matched has no numbers at all: drop it (and the meals using it).
+    if (ingredients.some((i) => i.food_id)) out.set(r.key, { ingredients, totals });
   }
   return out;
 }
@@ -547,7 +557,9 @@ export async function processPlan(env: Env, msg: PlanJobMessage, final: boolean)
 async function storePlan(env: Env, user: User, planId: string, draft: PlanDraft, familiar: Familiar[], brief: PlanBrief, model: string, coachDate: string | null) {
   const db = env.DB;
   const resolved = await resolveIngredients(env, user.id, draft.new_recipes);
-  const stmts: D1PreparedStatement[] = [];
+  // First statement: aborts the whole batch (status would be NULL) unless the plan is still pending, so a
+  // redelivered job that got this far after another finished can't add a second set of meals.
+  const stmts: D1PreparedStatement[] = [db.prepare(`UPDATE meal_plan SET status = CASE WHEN status = 'pending' THEN status END WHERE id = ?`).bind(planId)];
   const recipeRows = new Map<string, { id: string; name: string; servings: number; totals: Macros }>();
   for (const r of draft.new_recipes) {
     const res = resolved.get(r.key);
@@ -764,6 +776,7 @@ export async function withRecipeNumbers(db: D1Database, userId: string, plan: Pl
   for (const r of plan.recipes) {
     const totals: Macros = {};
     for (const i of r.ingredients) {
+      if (!i.food_id || !i.grams) continue;
       if (!foods.has(i.food_id)) foods.set(i.food_id, await getFood(db, userId, i.food_id));
       const f = foods.get(i.food_id);
       if (f) sum(totals, foodMacros(f, i.grams));
@@ -808,13 +821,7 @@ export async function mealItems(db: D1Database, planId: string, components: Comp
     if (!r) continue;
     // Saved as a recipe: log a portion of it, so it shows up as that recipe everywhere.
     if (r.live_recipe) items.push({ food_id: r.live_recipe, amount: c.servings, unit: 'serving', display_name: r.name });
-    else
-      items.push(
-        ...scaled(
-          (JSON.parse(r.ingredients_json) as PlanIngredient[]).map((i) => ({ food_id: i.food_id, amount: i.amount, unit: i.unit, grams: i.grams, display_name: i.display_name })),
-          c.servings / r.servings,
-        ),
-      );
+    else items.push(...scaled(ingredientRefs(JSON.parse(r.ingredients_json) as PlanIngredient[]), c.servings / r.servings));
   }
   return items;
 }
@@ -856,13 +863,7 @@ export async function planRecipeInput(db: D1Database, userId: string, planId: st
     .bind(recipeId, planId, userId)
     .first<{ name: string; servings: number; ingredients_json: string; saved: string | null }>();
   if (!r) throw new HttpError(404, 'planned recipe not found');
-  const ingredients = (JSON.parse(r.ingredients_json) as PlanIngredient[]).map((i) => ({
-    food_id: i.food_id,
-    amount: i.amount,
-    unit: i.unit,
-    grams: i.grams,
-    display_name: i.display_name,
-  }));
+  const ingredients = ingredientRefs(JSON.parse(r.ingredients_json) as PlanIngredient[]);
   return { name: r.name, servings: r.servings, ingredients, saved: r.saved };
 }
 

@@ -1,9 +1,9 @@
 import { env } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/worker/env';
 import { coachDigest } from '../src/worker/lib/coach';
-import { PlanOutputError, validatePlan, type PlanBrief } from '../src/worker/lib/mealplan';
-import { api } from './helpers';
+import { createPlan, PlanOutputError, processPlan, validatePlan, type PlanBrief } from '../src/worker/lib/mealplan';
+import { api, json, mockFetch } from './helpers';
 
 const DB = () => (env as unknown as Env).DB;
 const daysAgo = (n: number, hour = 8) => {
@@ -37,6 +37,8 @@ function defaultPlan(b: PlanBrief) {
         ingredients: [
           { name: 'chicken breast, raw', amount: 300, unit: 'g', kcal_per_100g: 120 },
           { name: 'brown rice, cooked', amount: 300, unit: 'g' },
+          // No food database has it: listed, but never counted with the model's guess.
+          { name: 'dragonfruit glaze', amount: 2, unit: 'tbsp', kcal_per_100g: 300 },
         ],
       },
       { key: 'n2', name: 'Never used', servings: 1, steps: [], ingredients: [{ name: 'tofu', amount: 100, unit: 'g' }] },
@@ -93,8 +95,13 @@ async function setup(email: string) {
 }
 
 describe('meal plan', () => {
+  afterEach(() => vi.restoreAllMocks());
+  // Food database searches find nothing, so only the user's own foods match.
+  const noDatabase = () => mockFetch((url) => (url.hostname === 'api.nal.usda.gov' ? json({ foods: [] }) : undefined));
+
   it('drafts a week from the coach report and familiar meals, with numbers from the food database', async () => {
     const { E, chicken, rice } = await setup('plan-draft@example.test');
+    noDatabase();
     const seen: PlanBrief[] = [];
     const r = await api('/meal-plans', { method: 'POST', json: { variety: 'familiar', request: 'no fish' } }, { ...E, AI: fakePlanner(seen) });
     expect(r.status).toBe(202);
@@ -117,9 +124,10 @@ describe('meal plan', () => {
     // The unused recipe is dropped; the used one's ingredients are matched to the user's foods.
     expect(plan.recipes).toHaveLength(1);
     const bowl = plan.recipes[0];
-    expect(bowl.ingredients.map((i: any) => [i.food_id, i.grams, i.estimated])).toEqual([
-      [chicken.id, 300, false],
-      [rice.id, 300, false],
+    expect(bowl.ingredients.map((i: any) => [i.display_name, i.food_id, i.grams])).toEqual([
+      ['chicken breast, raw', chicken.id, 300],
+      ['brown rice, cooked', rice.id, 300],
+      ['dragonfruit glaze', null, null],
     ]);
     expect(bowl.per_serving).toMatchObject({ ENERC_KCAL: 348, PROCNT: 37.7 });
 
@@ -137,6 +145,7 @@ describe('meal plan', () => {
 
   it('logs a planned meal once, from the plan or its saved recipe, and the coach sees it', async () => {
     const { E, user, chicken, rice } = await setup('plan-log@example.test');
+    noDatabase();
     const plan = (await api('/meal-plans', { method: 'POST', json: {} }, { ...E, AI: fakePlanner([]) })).data;
     const dinner = plan.days[0].meals.find((m: any) => m.meal_type === 'dinner');
     const log = (mealId: string) => api(`/meal-plans/${plan.id}/meals/${mealId}/log`, { method: 'POST', json: {} }, E);
@@ -190,6 +199,21 @@ describe('meal plan', () => {
       ['snack', false],
     ]);
     expect(digest.meal_plan!.coming_up[0]).toMatchObject({ meal_type: 'breakfast', title: 'Overnight oats' });
+  });
+
+  it('stores a plan once when its job is delivered twice at the same time', async () => {
+    const { user } = await setup('plan-twice@example.test');
+    noDatabase();
+    const planId = await createPlan(DB(), user.id, new Date().toISOString().slice(0, 10), { variety: 'balanced', request: null });
+    const E = { ...(env as unknown as Env), AI: fakePlanner([]), JOBS: undefined, HISTORY: undefined };
+    const msg = { kind: 'meal_plan' as const, planId, userId: user.id };
+    await Promise.all([processPlan(E, msg, true), processPlan(E, msg, true)]);
+    const p = await DB().prepare('SELECT status FROM meal_plan WHERE id = ?').bind(planId).first<{ status: string }>();
+    expect(p!.status).toBe('ready');
+    const n = await DB().prepare('SELECT COUNT(*) AS n FROM meal_plan_meal WHERE plan_id = ?').bind(planId).first<{ n: number }>();
+    const r = await DB().prepare('SELECT COUNT(*) AS n FROM meal_plan_recipe WHERE plan_id = ?').bind(planId).first<{ n: number }>();
+    expect(n!.n).toBe(15); // 7 breakfasts, 7 dinners, 1 snack
+    expect(r!.n).toBe(1);
   });
 
   it('drafts one plan at a time and records a failure', async () => {

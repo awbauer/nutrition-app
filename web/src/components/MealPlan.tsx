@@ -310,6 +310,7 @@ function DayTotals(props: { totals: Record<string, number>; targets: Record<stri
 
 function PlannedMeal(props: { meal: PlanMeal; recipe: PlanRecipe | null; busy: boolean; onLog: () => void; onRecipe: (r: PlanRecipe) => void }) {
   const m = props.meal;
+  const uncounted = props.recipe ? props.recipe.ingredients.filter((i) => !i.food_id).length : 0;
   const fam = m.components.find((c) => c.kind === 'familiar');
   const badge = m.is_new
     ? props.recipe?.saved_recipe_id
@@ -331,10 +332,16 @@ function PlannedMeal(props: { meal: PlanMeal; recipe: PlanRecipe | null; busy: b
         {badge && <span class={`rounded-full px-2 py-0.5 text-xs font-medium ${m.is_new ? 'bg-accent-soft text-accent-ink' : 'bg-sunken text-ink-2'}`}>{badge}</span>}
       </div>
       <p class="leading-snug font-semibold">{m.title}</p>
+      <p class="text-sm">{portions(m).join(', ')}</p>
       {m.why && <p class="text-sm text-ink-2">{m.why}</p>}
       <p class="num text-xs text-faint">
         {kcal(m.nutrients.ENERC_KCAL)} kcal · {Math.round(m.nutrients.PROCNT ?? 0)} g protein
       </p>
+      {uncounted > 0 && (
+        <p class="text-xs text-mustard">
+          {uncounted === 1 ? '1 ingredient' : `${uncounted} ingredients`} not found in the food databases and not counted: add {uncounted === 1 ? 'it' : 'them'} when you log.
+        </p>
+      )}
       <div class="mt-1 flex gap-2">
         {m.logged ? (
           <span class="inline-flex items-center gap-1 rounded-full bg-sunken px-3 py-1.5 text-sm font-medium text-ink-2">
@@ -355,6 +362,15 @@ function PlannedMeal(props: { meal: PlanMeal; recipe: PlanRecipe | null; busy: b
   );
 }
 
+/** What logging the meal adds, in amounts: the planned portion of each part, not just its name. */
+function portions(m: PlanMeal): string[] {
+  return m.components.flatMap((c) =>
+    c.kind === 'recipe'
+      ? [`${amountLabel(c.servings, 'serving')} of ${c.name}`]
+      : c.items.map((i) => `${amountLabel(i.amount, i.unit)}${i.unit === 'serving' ? ' of' : ''} ${i.display_name ?? c.name}`),
+  );
+}
+
 function RecipeDetail(props: { recipe: PlanRecipe; busy: boolean; onSave: () => void }) {
   const r = props.recipe;
   return (
@@ -364,15 +380,15 @@ function RecipeDetail(props: { recipe: PlanRecipe; busy: boolean; onSave: () => 
         Makes {r.servings} {r.servings === 1 ? 'serving' : 'servings'} · {kcal(r.per_serving.ENERC_KCAL)} kcal and {Math.round(r.per_serving.PROCNT ?? 0)} g protein each
       </p>
       <section>
-        <p class="eyebrow mb-2">Ingredients</p>
+        <p class="eyebrow mb-2">Ingredients for {r.servings === 1 ? 'one serving' : `all ${r.servings} servings`}</p>
         <ul class="flex flex-col gap-1.5 text-sm">
           {r.ingredients.map((i) => (
             <li class="flex justify-between gap-3">
               <span>
                 {amountLabel(i.amount, i.unit)} {i.display_name}
-                {i.estimated && <span class="ml-1 text-xs text-mustard">estimated</span>}
+                {!i.food_id && <span class="ml-1 text-xs text-mustard">not in the food databases, not counted</span>}
               </span>
-              <span class="num shrink-0 text-ink-2">{weight(i.grams)}</span>
+              <span class="num shrink-0 text-ink-2">{i.grams ? weight(i.grams) : '–'}</span>
             </li>
           ))}
         </ul>

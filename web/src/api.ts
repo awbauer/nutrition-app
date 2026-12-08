@@ -272,7 +272,8 @@ export interface PlanRecipe {
   description: string | null;
   servings: number;
   steps: string[];
-  ingredients: { display_name: string; food_id: string; food_name: string; amount: number; unit: string; grams: number; estimated: boolean }[];
+  /** food_id null: no food database had it, so it's left out of every number and of logging. */
+  ingredients: { display_name: string; food_id: string | null; food_name: string | null; amount: number; unit: string; grams: number | null }[];
   per_serving: Record<string, number>;
   saved_recipe_id: string | null;
 }
