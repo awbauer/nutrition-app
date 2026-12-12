@@ -2,14 +2,16 @@
  * Weight: the weigh-in box on Today, and the trend chart with recent weigh-ins on Week.
  *
  * Calls GET/POST /api/weight and DELETE /api/weight/:id (src/worker/routes/progress.ts; the trend comes from
- * src/worker/lib/energy.ts). A weigh-in for a past day is logged at 8 am that day.
+ * src/worker/lib/energy.ts). A weigh-in for a past day is logged at 8 am that day. The chart's y range, gridlines and
+ * date ticks come from web/src/weight-axis.ts.
  */
 import { Scale, X } from 'lucide-preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api';
 import { addDays } from '../format';
 import { useRefreshOnReturn } from '../refresh';
 import { toast } from '../toast';
+import { dateTicks, weightAxis } from '../weight-axis';
 
 interface Entry {
   id: string;
@@ -166,7 +168,7 @@ export function WeightTrend(props: { unit: Unit; start: string; end: string }) {
                 </span>
               )}
             </div>
-            <Chart trend={t} show={show} start={props.start} />
+            <Chart trend={t} show={show} start={props.start} unit={props.unit} />
             <p class="mt-2 text-xs text-ink-2">Dots are weigh-ins; the line is the trend. This week is shaded. Daily swings are mostly water.</p>
           </>
         ) : (
@@ -198,30 +200,62 @@ export function WeightTrend(props: { unit: Unit; start: string; end: string }) {
   );
 }
 
-function Chart(props: { trend: Data['trend']; show: (kg: number) => number; start: string }) {
+function Chart(props: { trend: Data['trend']; show: (kg: number) => number; start: string; unit: Unit }) {
+  // Drawn at the real pixel width so labels stay 11px on a phone and on a wide desktop card.
+  const box = useRef<HTMLDivElement>(null);
+  const [W, setW] = useState(0);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.round(e!.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [props.trend.length >= 2]);
   const pts = props.trend;
   if (pts.length < 2) return null;
-  const W = 320;
-  const H = 140;
+  const H = 172;
+  const [L, R, T, B] = [36, 8, 8, 22]; // plot insets: y labels on the left, dates along the bottom
   const xs = pts.map((p) => Date.parse(p.date));
-  const vals = pts.flatMap((p) => [props.show(p.kg), props.show(p.trend)]);
   const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
-  // A fixed window of 20 lb (about 9 kg) either side of the current trend, so a pound of water
-  // reads as a pound and not a cliff. Widened if a weigh-in ever falls outside it.
-  const now = props.show(pts[pts.length - 1]!.trend);
-  const half = props.show(20 * LB);
-  const [lo, hi] = [Math.min(now - half, ...vals), Math.max(now + half, ...vals)];
-  const x = (t: number) => 8 + ((t - x0) / Math.max(x1 - x0, 1)) * (W - 16);
-  const y = (v: number) => 8 + (1 - (v - lo) / (hi - lo)) * (H - 16);
+  const { lo, hi, ticks } = weightAxis(
+    pts.flatMap((p) => [props.show(p.kg), props.show(p.trend)]),
+    props.unit === 'lb' ? 6 : 3,
+  );
+  const x = (t: number) => L + 6 + ((t - x0) / Math.max(x1 - x0, 1)) * (W - L - R - 12);
+  const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(xs[i]!).toFixed(1)},${y(props.show(p.trend)).toFixed(1)}`).join(' ');
   const weekX = x(Math.max(x0, Date.parse(props.start)));
+  const days = dateTicks(x0, x1);
+  // Dates are UTC midnights; format them in UTC so they don't slip a day west of Greenwich.
+  const day = (t: number) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} class="mt-3 w-full" role="img" aria-label="Weight trend">
-      {weekX < W - 8 && <rect x={weekX} y="0" width={W - 8 - weekX} height={H} rx="6" class="fill-[var(--sunken)]" />}
-      {pts.map((p, i) => (
-        <circle cx={x(xs[i]!)} cy={y(props.show(p.kg))} r="2.5" class="fill-[var(--faint)]" />
-      ))}
-      <path d={line} fill="none" stroke-width="2.5" class="stroke-[var(--accent)]" stroke-linejoin="round" />
-    </svg>
+    <div ref={box} class="mt-3 w-full" style={{ height: `${H}px` }}>
+      {W > 0 && (
+        <svg width={W} height={H} role="img" aria-label={`Weight trend, ${ticks[0]} to ${ticks[ticks.length - 1]} ${props.unit}`} class="block">
+          {weekX < W - R && <rect x={weekX} y={T} width={W - R - weekX} height={H - T - B} rx="4" class="fill-[var(--sunken)]" />}
+          <g class="fill-[var(--faint)] text-[11px] tabular-nums">
+            {ticks.map((v) => (
+              <>
+                <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} class="stroke-[var(--line)]" stroke-width="1" />
+                <text x={L - 6} y={y(v)} dy="0.32em" text-anchor="end">
+                  {Number.isInteger(v) ? v : v.toFixed(1)}
+                </text>
+              </>
+            ))}
+            {days.map((t) => (
+              // Centred under its day, but kept inside the plot at either end.
+              <text x={x(t)} y={H - 6} text-anchor={x(t) < L + 24 ? 'start' : x(t) > W - R - 24 ? 'end' : 'middle'}>
+                {day(t)}
+              </text>
+            ))}
+          </g>
+          <path d={line} fill="none" stroke-width="2.5" class="stroke-[var(--accent)]" stroke-linejoin="round" stroke-linecap="round" />
+          {/* Weigh-ins sit on top of the trend line, ringed in the card colour so they read where they overlap it. */}
+          {pts.map((p, i) => (
+            <circle cx={x(xs[i]!)} cy={y(props.show(p.kg))} r="4" class="fill-[var(--ink-2)] stroke-[var(--card)]" stroke-width="1.5" />
+          ))}
+        </svg>
+      )}
+    </div>
   );
 }
