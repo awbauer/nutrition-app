@@ -57,7 +57,7 @@
   "cloudflare": {
     "bindings": {
       "ACCESS_TEAM_DOMAIN": {
-        "description": "Your Cloudflare Access team domain, e.g. `myteam.cloudflareaccess.com`. Turn on Access for the Worker after it deploys (Settings \u2192 Domains & Routes \u2192 workers.dev \u2192 Enable Cloudflare Access) and set this then; until both Access values are set, every API call answers 401. Enter `pending` for now."
+        "description": "Your Cloudflare Access team domain, e.g. `myteam.cloudflareaccess.com`. Turn on Access for the Worker after it deploys (Settings → Domains & Routes → workers.dev → Enable Cloudflare Access) and set this then; until both Access values are set, every API call answers 401. Enter `pending` for now."
       },
       "ACCESS_AUD": {
         "description": "The Access application's **AUD tag**, shown once Access is on for the Worker. Enter `pending` for now and replace it after deploying."
