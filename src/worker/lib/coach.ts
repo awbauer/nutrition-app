@@ -7,8 +7,9 @@
  * and writes the insights and coaching; it interprets the numbers, it doesn't make them up.
  *
  * The digest also carries the week's meal plan, if one covers the day (planForCoach; plans are drafted in
- * mealplan.ts from this same digest and the latest report), so the coach builds on the plan instead of
- * contradicting it.
+ * mealplan.ts from this same digest and the latest report), so the coach doesn't contradict it. The plan is
+ * optional: the coach only gets what's coming up, never how closely it's been followed, and a report that
+ * nags about the plan itself (planNag) is sent back for a rewrite.
  *
  * A report covers one log date and looks back over the day, the week and the month ending then.
  * The cron writes yesterday's report once the user's day has ended (their day cutoff, 04:00 by
@@ -25,7 +26,7 @@ import { getSettings } from './settings';
 
 export const COACH_MODEL = '@cf/zai-org/glm-5.3';
 export const COACH_FALLBACK_MODEL = '@cf/openai/gpt-oss-120b';
-export const COACH_PROMPT_VERSION = 'coach-v3';
+export const COACH_PROMPT_VERSION = 'coach-v4';
 /** Failed nightly runs are retried on later cron ticks, this many times. */
 const MAX_ATTEMPTS = 3;
 
@@ -100,7 +101,7 @@ export interface Digest {
   };
   /** The last few reports' headlines and coaching, so the coach doesn't repeat itself. */
   previous_reports: { date: string; headline: string; coaching: string[] }[];
-  /** The meal plan covering the reviewed day (lib/mealplan.ts), so coach and plan don't contradict each other. */
+  /** The meal plan covering the reviewed day (lib/mealplan.ts), so coach and plan don't contradict each other. Optional to follow. */
   meal_plan?: PlanForCoach | null;
 }
 
@@ -108,11 +109,10 @@ export interface PlanForCoach {
   focus: string | null;
   from: string;
   to: string;
-  /** Planned meals up to and including the reviewed day, and how many of them were logged from the plan. */
-  planned_so_far: number;
-  logged_from_plan: number;
-  reviewed_day: { meal_type: string; title: string; kcal: number; protein: number; logged: boolean }[];
-  /** Planned meals still to come, by name: what to point to instead of proposing a different plan. */
+  /**
+   * Planned meals still to come, by name: ideas the coach may point to. Deliberately no counts of planned
+   * vs logged meals: the plan is optional, and with those numbers the coach made following it the problem.
+   */
   coming_up: { date: string; meal_type: string; title: string }[];
 }
 
@@ -523,7 +523,7 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
   };
 }
 
-/** The latest ready meal plan that covers `reviewed`, and how it's being followed. */
+/** The latest ready meal plan that covers `reviewed`: what's still to come on it. */
 export async function planForCoach(db: D1Database, userId: string, reviewed: string): Promise<PlanForCoach | null> {
   const plan = await db
     .prepare(
@@ -534,29 +534,14 @@ export async function planForCoach(db: D1Database, userId: string, reviewed: str
     .first<{ id: string; start_date: string; days: number; focus: string | null }>();
   if (!plan) return null;
   const { results } = await db
-    .prepare(
-      `SELECT m.log_date, m.meal_type, m.title, m.nutrients_json, CASE WHEN i.status IS NOT NULL AND i.status != 'entered-in-error' THEN 1 ELSE 0 END AS logged
-       FROM meal_plan_meal m LEFT JOIN nutrition_intake i ON i.id = m.logged_intake_id WHERE m.plan_id = ? ORDER BY m.log_date, m.position`,
-    )
-    .bind(plan.id)
-    .all<{ log_date: string; meal_type: string; title: string; nutrients_json: string; logged: number }>();
-  const soFar = results.filter((m) => m.log_date <= reviewed);
+    .prepare(`SELECT log_date, meal_type, title FROM meal_plan_meal WHERE plan_id = ? AND log_date > ? ORDER BY log_date, position LIMIT 8`)
+    .bind(plan.id, reviewed)
+    .all<{ log_date: string; meal_type: string; title: string }>();
   return {
     focus: plan.focus,
     from: plan.start_date,
     to: addDays(plan.start_date, plan.days - 1),
-    planned_so_far: soFar.length,
-    logged_from_plan: results.filter((m) => m.logged).length,
-    reviewed_day: results
-      .filter((m) => m.log_date === reviewed)
-      .map((m) => {
-        const n = JSON.parse(m.nutrients_json) as Record<string, number>;
-        return { meal_type: m.meal_type, title: m.title, kcal: Math.round(n.ENERC_KCAL ?? 0), protein: Math.round(n.PROCNT ?? 0), logged: !!m.logged };
-      }),
-    coming_up: results
-      .filter((m) => m.log_date > reviewed)
-      .slice(0, 8)
-      .map((m) => ({ date: m.log_date, meal_type: m.meal_type, title: m.title })),
+    coming_up: results.map((m) => ({ date: m.log_date, meal_type: m.meal_type, title: m.title })),
   };
 }
 
@@ -582,11 +567,12 @@ What else is in the digest:
 - plans: typical protein per meal (the median over 30 days, leaving out meals over 1,000 kcal), past meals from THEIR log that hit protein_bar_g (by meal type), and this
   week's biggest fat sources. Use these for concrete plans: real meals they've eaten, by name, with their numbers.
 - previous_reports: the headlines and coaching you gave in the last few days.
-- meal_plan (when present): this week's meal plan, which the app's nutritionist built from your coaching. You and the
-  plan speak with one voice: when a coaching step is about what to eat, point to the planned meals by name (coming_up)
-  rather than proposing a different plan. Say how closely the plan is being followed (logged_from_plan of
-  planned_so_far) when it matters. If the plan isn't being followed, or following it isn't fixing the problem, say so
-  plainly and suggest drafting a new plan.
+- meal_plan (when present): a meal plan the app's nutritionist drafted from your coaching. It is OPTIONAL: a menu of
+  ideas they can use when they feel like it, not something they owe you. Your coaching is about what they actually
+  eat. When a coaching step is about what to eat, you may name a planned meal from coming_up as one option, next to
+  meals from their own log, and never give advice that contradicts it. Never make the plan itself the subject: don't
+  count, judge or mention how much of it they've followed, don't ask them to follow, restart, scrap or redraft it, and
+  don't treat ignoring it as a problem. If previous_reports did that, drop it and don't refer back to it.
 
 Choosing the headline, in this order:
 1. A notable change (from "changes"; a new pattern; a streak that just ended) is the headline. Name what moved and by how much.
@@ -669,6 +655,37 @@ export function repeatedHeadline(headline: string, previous: { headline: string 
   return null;
 }
 
+/**
+ * Text in a report that makes following the meal plan the subject ("0 of 16 planned meals eaten", "make a
+ * decision about the plan", "scrap it and build a new plan"). The plan is optional, so this is nagging.
+ * Naming a planned meal as an option ("Tuesday's planned soup") is fine and doesn't match.
+ */
+const PLAN_NAG = new RegExp(
+  [
+    String.raw`\b\d+\s+(?:of|out of)\s+\d+\s+(?:planned|plan)\b`,
+    String.raw`\bplan(?:ned)?\s+meals?\s+(?:eaten|logged|followed|used|touched)\b`,
+    String.raw`\b(?:follow(?:s|ed|ing)?|stick(?:ing)?\s+(?:to|with)|ignor(?:e|es|ed|ing)|skip(?:s|ped|ping)?|abandon(?:ed|ing)?)\s+(?:the|your|this\s+week's)\s+(?:meal\s+)?plan\b`,
+    String.raw`\b(?:scrap|redraft|rebuild|restart|redo|draft)\w*\s+(?:it|the|your|a(?:\s+new)?|this)?\s*(?:new\s+)?(?:meal\s+)?plan\b`,
+    String.raw`\b(?:new|fresh|another|different)\s+(?:meal\s+)?plan\b`,
+    String.raw`\bplan\s+(?:is\s+|has\s+been\s+|sits\s+|sitting\s+)?(?:sitting|unused|untouched|ignored|abandoned|not\s+being|isn't\s+being)\b`,
+    String.raw`\bdecision\s+about\s+the\s+(?:meal\s+)?plan\b`,
+  ].join('|'),
+  'i',
+);
+
+export const naggingText = (s: string) => PLAN_NAG.test(s);
+
+/** The parts of a report that nag about the plan itself, for the rewrite request. Empty when there are none. */
+export function planNag(report: CoachReport): string[] {
+  return [report.headline, report.summary, ...report.watch, ...report.coaching.flatMap((c) => [c.title, c.detail])].filter(naggingText);
+}
+
+/** Last resort when rewrites keep nagging: drop the nagging coaching and watch items (keeping at least one coaching step). */
+export function withoutPlanNag(report: CoachReport): CoachReport {
+  const coaching = report.coaching.filter((c) => !naggingText(c.title) && !naggingText(c.detail));
+  return { ...report, coaching: coaching.length ? coaching : report.coaching, watch: report.watch.filter((w) => !naggingText(w)) };
+}
+
 async function writeReport(env: Env, model: string, digest: Digest): Promise<CoachReport> {
   let last: unknown;
   let good: CoachReport | null = null; // a valid report whose headline repeated: better than nothing
@@ -687,6 +704,14 @@ async function writeReport(env: Env, model: string, digest: Digest): Promise<Coa
       last = e;
       if (!(e instanceof CoachOutputError) && !(e instanceof SyntaxError)) throw e;
       feedback = 'Your previous answer was not valid JSON matching the schema. Reply with the JSON object only.';
+      continue;
+    }
+    // The meal plan is optional: a report about following it goes back for a rewrite.
+    const nag = planNag(report);
+    if (nag.length) {
+      if (attempt === 2) return withoutPlanNag(report);
+      good ??= withoutPlanNag(report);
+      feedback = `Your report makes the meal plan itself the subject (${nag.map((t) => `"${t}"`).join(', ')}). The plan is optional and following it is never a problem to coach on. Write the report again about what they actually ate; you may name a planned meal only as one option among foods from their log. Same JSON format.`;
       continue;
     }
     // Saying the same thing every morning is noise: ask once more for a change or an escalated plan.

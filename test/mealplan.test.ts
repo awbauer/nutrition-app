@@ -117,7 +117,7 @@ describe('meal plan', () => {
     const kinds = Object.fromEntries(brief.familiar.map((f) => [f.kind, f]));
     expect(kinds.meal).toMatchObject({ name: 'Overnight oats', eaten_as: ['breakfast'], times_60d: 2, kcal: 400, protein: 20 });
     expect(kinds.recipe).toMatchObject({ name: 'Turkey chili', kcal: 240, protein: 45 });
-    expect(kinds.favorite).toMatchObject({ name: 'Usual nuts' });
+    expect(kinds.favorite).toMatchObject({ name: 'Usual nuts', times_60d: 0 });
 
     expect(plan.focus).toMatch(/Protein at breakfast/);
     expect(plan.coach.headline).toBe('Breakfast protein is the gap');
@@ -192,13 +192,34 @@ describe('meal plan', () => {
 
     const today = plan.start_date;
     const digest = await coachDigest(DB(), user, today, true);
-    expect(digest.meal_plan).toMatchObject({ from: today, logged_from_plan: 2 });
-    expect(digest.meal_plan!.reviewed_day.map((m) => [m.meal_type, m.logged])).toEqual([
-      ['breakfast', true],
-      ['dinner', false],
-      ['snack', false],
-    ]);
+    expect(digest.meal_plan).toMatchObject({ from: today });
     expect(digest.meal_plan!.coming_up[0]).toMatchObject({ meal_type: 'breakfast', title: 'Overnight oats' });
+    // The plan is optional: the coach never gets counts of what was or wasn't followed.
+    expect(JSON.stringify(digest.meal_plan)).not.toMatch(/logged|planned_so_far/);
+  });
+
+  it('leaves coaching about following the last plan out of the brief, and counts how often favorites are eaten', async () => {
+    const { E, user, almonds } = await setup('plan-nag@example.test');
+    noDatabase();
+    await api('/intake', { method: 'POST', json: { meal_type: 'snack', occurrence_at: daysAgo(2, 15), merge: false, items: [{ food_id: almonds.id, amount: 1, unit: 'oz' }] } }, E);
+    const report = {
+      headline: 'Only 1 day logged and 0 of 12 plan meals eaten',
+      summary: 'The plan is sitting unused.',
+      periods: { day: [], week: [], month: [] },
+      wins: [],
+      watch: ['Fiber low 10 days running'],
+      coaching: [
+        { title: 'Make a real decision about the plan', detail: "It's 0 of 16 planned meals. Eat from it or let's scrap it." },
+        { title: 'Add beans at lunch', detail: 'Fiber has been under 15 g for 10 days.' },
+      ],
+      logging: { summary: '', tips: [] },
+    };
+    await DB().prepare(`UPDATE coach_report SET report_json = ? WHERE user_id = ?`).bind(JSON.stringify(report), user.id).run();
+    const seen: PlanBrief[] = [];
+    expect((await api('/meal-plans', { method: 'POST', json: { variety: 'familiar' } }, { ...E, AI: fakePlanner(seen) })).status).toBe(202);
+    expect(seen[0]!.coach).toMatchObject({ headline: '', summary: '', watch: ['Fiber low 10 days running'], coaching: [{ title: 'Add beans at lunch' }] });
+    expect(seen[0]!.coach!.coaching).toHaveLength(1);
+    expect(seen[0]!.familiar.find((f) => f.kind === 'favorite')).toMatchObject({ name: 'Usual nuts', times_60d: 1 });
   });
 
   it('stores a plan once when its job is delivered twice at the same time', async () => {

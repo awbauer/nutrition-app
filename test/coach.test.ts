@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import type { Env } from '../src/worker/env';
-import { coachDigest, generateReport, loggingScore, runDueReports, validateReport, type PeriodStats } from '../src/worker/lib/coach';
+import { coachDigest, generateReport, loggingScore, naggingText, runDueReports, validateReport, withoutPlanNag, type PeriodStats } from '../src/worker/lib/coach';
 import { api } from './helpers';
 
 const REPORT = {
@@ -230,5 +230,56 @@ describe('coach v2: macro split, streaks, changes, plans, no repeats', () => {
     expect(JSON.parse(seen[1][1].content).previous_reports[0]).toMatchObject({ date: '2026-11-12', headline: 'Protein is short again this week' });
     expect(seen[2].at(-1).content).toMatch(/repeats a recent one/);
     expect(E).toBeTruthy();
+  });
+
+  it('rewrites a report that nags about following the meal plan', async () => {
+    const { log, user } = await setup('coach-plan-nag@example.test');
+    await log('lunch', '2026-11-20T12:00:00Z');
+    const seen: any[] = [];
+    const nag = { title: 'Make a real decision about the plan', detail: "It's now 0 of 16 planned meals eaten. Either eat from it tomorrow, or let's scrap it." };
+    const answers = [
+      { ...REPORT, headline: 'Only 1 day logged and 0 of 12 plan meals eaten', coaching: [nag] },
+      { ...REPORT, headline: 'Breakfast protein is the gap', coaching: [{ title: 'Add eggs at breakfast', detail: "Tuesday's planned omelet would do it." }] },
+    ];
+    const ai = {
+      run: async (_m: string, input: { messages: { role: string; content: string }[] }) => {
+        seen.push(input.messages);
+        return { response: answers.shift() };
+      },
+    } as unknown as Ai;
+    const r = await generateReport({ ...(env as unknown as Env), HISTORY: undefined, AI: ai } as Env, user, '2026-11-20', false);
+    expect(r.report?.headline).toBe('Breakfast protein is the gap');
+    expect(seen).toHaveLength(2);
+    expect(seen[1].at(-1).content).toMatch(/meal plan itself the subject.*0 of 12 plan meals/);
+  });
+
+  it('tells nagging about the plan from naming a planned meal', () => {
+    for (const t of [
+      "It's now 0 of 16 planned meals eaten",
+      'Only 1 day logged and 0 of 12 plan meals eaten — the plan is sitting unused',
+      'Make a real decision about the plan',
+      'Either follow the plan or draft a new one',
+      'Scrap it and build a new plan around what you eat',
+      "You haven't been following your meal plan",
+      'Restart the plan tomorrow',
+    ])
+      expect(naggingText(t), t).toBe(true);
+    for (const t of [
+      "Tuesday's planned salmon bowl would close the gap",
+      'Add eggs at breakfast: 3 eggs hit 19 g',
+      'Plan a protein snack for the afternoon',
+      'Turn breakfast into a concrete plan: these three from your log hit 40 g',
+    ])
+      expect(naggingText(t), t).toBe(false);
+    const kept = withoutPlanNag({
+      ...REPORT,
+      coaching: [
+        { title: 'Make a real decision about the plan', detail: 'x' },
+        { title: 'Add eggs at breakfast', detail: 'y' },
+      ],
+      watch: ['0 of 16 planned meals eaten', 'Sodium is creeping up'],
+    } as any);
+    expect(kept.coaching.map((c) => c.title)).toEqual(['Add eggs at breakfast']);
+    expect(kept.watch).toEqual(['Sodium is creeping up']);
   });
 });

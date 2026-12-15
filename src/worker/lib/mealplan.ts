@@ -4,12 +4,13 @@
  * The coach (coach.ts) decides what to work on; the planner turns that into a week of meals. Its brief is
  * the coach's own digest of the log (targets, macro reference, streaks, protein per meal) plus the latest
  * coach report's coaching, so the two don't pull in different directions: the plan carries the coaching
- * out, and the coach's next report sees the plan (planForCoach in coach.ts) and builds on it.
+ * out, and the coach's next report sees what's coming up on the plan (planForCoach in coach.ts). The plan is
+ * optional; coaching that is about following the plan itself (naggingText) is left out of the brief.
  *
  * Familiar meals (the user's recipes, favorites, and meals they've eaten more than once or that hit the
- * protein bar) go to the model with their real logged numbers. New ideas come back as recipes with
- * ingredients and amounts, and each ingredient is matched like a logged food (matcher.ts), so every
- * number on the plan comes from a food database, never from the model.
+ * protein bar) go to the model with their real logged numbers and how often they were eaten in 60 days.
+ * New ideas come back as recipes with ingredients and amounts, and each ingredient is matched like a logged
+ * food (matcher.ts), so every number on the plan comes from a food database, never from the model.
  *
  * Logging a planned meal goes through createManual (routes/intake.ts); saving a new recipe goes through
  * saveRecipe (recipes.ts). Plans are written in the background (queue, or waitUntil without one):
@@ -17,7 +18,7 @@
  */
 import type { Env, User } from '../env';
 import { extractJson, gatewayOpts, isCapacityError, modelOptions, responseText } from './ai';
-import { BIG_MEAL_KCAL, COACH_FALLBACK_MODEL, COACH_MODEL, coachDigest, type CoachReport, type Digest } from './coach';
+import { BIG_MEAL_KCAL, COACH_FALLBACK_MODEL, COACH_MODEL, coachDigest, naggingText, type CoachReport, type Digest } from './coach';
 import { addDays, isDate, logDate } from './dates';
 import { listFavorites } from './favorites';
 import { getFood, normName, type FoodRecord } from './foods';
@@ -29,7 +30,7 @@ import { listRecipes } from './recipes';
 import { getSettings } from './settings';
 import { toGrams } from './units';
 
-export const PLAN_PROMPT_VERSION = 'plan-v1';
+export const PLAN_PROMPT_VERSION = 'plan-v2';
 export const PLAN_DAYS = 7;
 /** A pending plan older than this died with its worker: shown as failed, and a new one can start. */
 export const STALE_PLAN_MINUTES = 15;
@@ -146,6 +147,10 @@ export async function familiarMeals(db: D1Database, userId: string, today: strin
     });
   });
 
+  // How many meals in the window had each food: a favorite's times_60d, so the planner can favor the ones in use.
+  const mealsWith = new Map<string, Set<string>>();
+  for (const r of rowsRes.results) mealsWith.set(r.food_id, (mealsWith.get(r.food_id) ?? new Set()).add(r.intake_id));
+
   let f = 0;
   for (const fav of favorites.slice(0, 20)) {
     const food = await getFood(db, userId, fav.food_id);
@@ -157,7 +162,7 @@ export async function familiarMeals(db: D1Database, userId: string, today: strin
       eaten_as: [],
       items: [{ food_id: fav.food_id, amount: fav.amount, unit: fav.unit, grams: fav.grams, display_name: fav.name }],
       nutrients: foodMacros(food, fav.grams),
-      times_60d: 0,
+      times_60d: mealsWith.get(fav.food_id)?.size ?? 0,
     });
   }
 
@@ -224,7 +229,16 @@ export async function planBrief(
     .prepare(`SELECT log_date, report_json FROM coach_report WHERE user_id = ? AND status = 'ready' AND log_date >= ? ORDER BY log_date DESC LIMIT 1`)
     .bind(user.id, addDays(today, -7))
     .first<{ log_date: string; report_json: string }>();
-  const report = rep ? (JSON.parse(rep.report_json) as CoachReport) : null;
+  const stored = rep ? (JSON.parse(rep.report_json) as CoachReport) : null;
+  // Older reports could nag about following the last plan; that isn't food advice, and planning around it
+  // gave a week "restarting the untouched plan".
+  const report = stored && {
+    ...stored,
+    headline: naggingText(stored.headline) ? '' : stored.headline,
+    summary: naggingText(stored.summary) ? '' : stored.summary,
+    coaching: stored.coaching.filter((c) => !naggingText(c.title) && !naggingText(c.detail)),
+    watch: stored.watch.filter((w) => !naggingText(w)),
+  };
   const dates = Array.from({ length: PLAN_DAYS }, (_, i) => {
     const date = addDays(start, i);
     return { date, weekday: new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }) };
@@ -264,12 +278,15 @@ streaks, how they usually eat, and "familiar": meals, recipes and favorites they
 numbers from their log.
 
 How to plan:
+- The plan is optional: a week of good options they can pick from when they feel like it. Write it that way, never as
+  orders ("restart", "every single day", "as prescribed"), and never mention earlier plans or whether they were used.
 - The coach's coaching is your brief. Every coaching step about food must show up in the plan (for "get more protein at
   breakfast", breakfasts that do it). Never contradict the coach or give different advice. With no coach report, work
   from streaks and targets.
-- Hit the targets: each day's planned calories within about 10% of ENERC_KCAL and protein at or above PROCNT, when set.
-  Judge macros against macro_reference only. Familiar items' numbers are exact; estimate your new recipes sensibly.
-- Mix old and new: build most meals from "familiar" by id, favoring what they eat often. Add new recipes, as many as
+- Hit the targets: each day's planned calories within about 10% of ENERC_KCAL, and protein at PROCNT or up to about 15%
+  over it, when set; piling on far more protein than the target isn't the goal. Judge macros against macro_reference
+  only. Familiar items' numbers are exact; estimate your new recipes sensibly.
+- Mix old and new: build most meals from "familiar" by id, favoring what they eat most (times_60d). Add new recipes, as many as
   variety.new_recipes says (min, max). New recipes stay close to what they already eat (same cuisines, ingredients,
   effort) and each one solves something the coach raised. A dinner recipe can make 2-4 servings and come back as a later
   lunch: use its key again.
