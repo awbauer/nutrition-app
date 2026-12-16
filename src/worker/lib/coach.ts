@@ -11,9 +11,12 @@
  * optional: the coach only gets what's coming up, never how closely it's been followed, and a report that
  * nags about the plan itself (planNag) is sent back for a rewrite.
  *
- * Each report also has "things to try" (to_try): optional ideas, some bringing back good meals and foods from the
- * user's own log that haven't come back lately (digest.ideas), some new. Nothing records whether they were tried,
- * and ideas that check up on an earlier one (tryNag) are sent back for a rewrite too.
+ * Coaching is three steps a day. Each names what it's about (kind: eat more of / cut back on / a habit, and the
+ * foods), and may carry a "try" note: a meal from the user's own log that hasn't come back lately (digest.ideas),
+ * or something new. Later digests look back at those steps (recommendationOutcomes): one the user took up is
+ * built on; one they didn't is taken as "not interested right now" and rests for REST_DAYS before it may come
+ * back in a new form. The coach never says they didn't do it: a report that checks up on earlier advice
+ * (followUpNag) or brings back a resting step early (restingRepeats) is sent back for a rewrite.
  *
  * A report covers one log date and looks back over the day, the week and the month ending then.
  * The cron writes yesterday's report once the user's day has ended (their day cutoff, 04:00 by
@@ -32,7 +35,7 @@ import { getSettings } from './settings';
 
 export const COACH_MODEL = '@cf/zai-org/glm-5.3';
 export const COACH_FALLBACK_MODEL = '@cf/openai/gpt-oss-120b';
-export const COACH_PROMPT_VERSION = 'coach-v5';
+export const COACH_PROMPT_VERSION = 'coach-v6';
 /** Failed nightly runs are retried on later cron ticks, this many times. */
 const MAX_ATTEMPTS = 3;
 
@@ -40,8 +43,12 @@ const MACROS = ['ENERC_KCAL', 'PROCNT', 'CHOCDF', 'FAT', 'FIBTG', 'SUGAR', 'NA']
 const MAIN_MEALS: MealType[] = ['breakfast', 'lunch', 'dinner'];
 /** Meals bigger than this are outliers for "a typical breakfast" and for plans to repeat. */
 export const BIG_MEAL_KCAL = 1000;
-/** "Not lately" for things to try: nothing from the last this many days, the reviewed day included. */
+/** "Not lately" for try notes: nothing from the last this many days, the reviewed day included. */
 export const NOT_LATELY_DAYS = 14;
+/** Days after a coaching step that count as taking it up (or not). */
+export const UPTAKE_DAYS = 7;
+/** A step not taken up rests this many days after its uptake window before it may come back. */
+export const REST_DAYS = 14;
 
 export interface PeriodStats {
   from: string;
@@ -108,17 +115,18 @@ export interface Digest {
     top_fat_sources_week: { name: string; fat_g: number; times: number; fat_share_pct_of_week: number }[];
   };
   /**
-   * Material for "things to try" (report.to_try): good meals and foods from earlier in the 60 days that haven't
-   * come back in the last NOT_LATELY_DAYS, and saved favorites and recipes not eaten in 30 days. Ideas only:
-   * nothing records whether a suggestion was tried, and the coach is told never to ask.
+   * Material for coaching's try notes: good meals and foods from earlier in the 60 days that haven't come back in
+   * the last NOT_LATELY_DAYS, and saved favorites and recipes not eaten in 30 days.
    */
   ideas: {
     meals_not_lately: { date: string; meal_type: string; items: string[]; protein_g: number; fiber_g: number; kcal: number }[];
     foods_not_lately: { name: string; times: number; last_date: string; protein_g_per_time: number; fiber_g_per_time: number }[];
     saved_not_lately: { name: string; kind: 'favorite' | 'recipe' }[];
   };
-  /** The last few reports' headlines, coaching and ideas to try, so the coach doesn't repeat itself. */
-  previous_reports: { date: string; headline: string; coaching: string[]; to_try: string[] }[];
+  /** The last few reports' headlines and coaching, so the coach doesn't repeat itself. */
+  previous_reports: { date: string; headline: string; coaching: string[] }[];
+  /** How earlier coaching steps landed (recommendationOutcomes): what to build on, and what to rest. */
+  recommendations: RecommendationOutcomes;
   /** The meal plan covering the reviewed day (lib/mealplan.ts), so coach and plan don't contradict each other. Optional to follow. */
   meal_plan?: PlanForCoach | null;
 }
@@ -146,19 +154,28 @@ export interface CoachReport {
   periods: { day: string[]; week: string[]; month: string[] };
   wins: string[];
   watch: string[];
-  coaching: { title: string; detail: string }[];
-  /**
-   * Optional ideas, not assignments: `familiar` builds on something from their own log, `new` is something they
-   * haven't logged. Missing on reports written before coach-v5.
-   */
-  to_try?: TryIdea[];
+  coaching: CoachingStep[];
   logging: { summary: string; tips: string[] };
 }
 
-export interface TryIdea {
+export interface CoachingStep {
   title: string;
   detail: string;
-  kind: 'familiar' | 'new';
+  /** What the step is about, so later reports can see whether it was taken up. Missing before coach-v6. */
+  kind?: 'eat' | 'cut' | 'habit';
+  /** Foods to eat more of (eat) or less of (cut), as they'd appear in the log. Empty for habits. */
+  foods?: string[];
+  /** Something to try for this step: from their own log (familiar) or not logged before (new). */
+  try?: { kind: 'familiar' | 'new'; text: string };
+}
+
+export interface RecommendationOutcomes {
+  /** Steps they acted on in the days after: what works for them. */
+  taken_up: { date: string; title: string; kind: string; foods: string[] }[];
+  /** Steps they didn't act on: not for them right now. Don't bring back these foods for this kind before `until`. */
+  resting: { date: string; title: string; kind: string; foods: string[]; until: string }[];
+  /** Steps that rested and may come back now, in a different form. */
+  rested: { date: string; title: string; kind: string; foods: string[] }[];
 }
 
 interface ItemRow {
@@ -569,8 +586,16 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
     .all<{ log_date: string; report_json: string }>();
   const previous_reports = prev.map((p) => {
     const r = JSON.parse(p.report_json) as CoachReport;
-    return { date: p.log_date, headline: r.headline, coaching: r.coaching.map((c) => c.title), to_try: (r.to_try ?? []).map((t) => t.title) };
+    return { date: p.log_date, headline: r.headline, coaching: r.coaching.map((c) => c.title) };
   });
+  // Coaching steps of the last weeks, to see how they landed.
+  const stepsRes = await db
+    .prepare(
+      `SELECT log_date, report_json FROM coach_report WHERE user_id = ? AND status = 'ready' AND partial = 0 AND log_date < ? AND log_date >= ?
+       ORDER BY log_date DESC`,
+    )
+    .bind(user.id, reviewed, addDays(reviewed, -(UPTAKE_DAYS + REST_DAYS + 14)))
+    .all<{ log_date: string; report_json: string }>();
 
   return {
     reviewed_date: reviewed,
@@ -593,8 +618,89 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
     plans: { protein_per_meal_30d: perMeal, high_protein_meals: high, protein_bar_g: bar, top_fat_sources_week: fatSources },
     ideas: { meals_not_lately, foods_not_lately, saved_not_lately },
     previous_reports,
+    recommendations: recommendationOutcomes(stepsRes.results, rows, reviewed),
     meal_plan: await planForCoach(db, user.id, reviewed),
   };
+}
+
+/** Lowercase words, with a plain plural "s" dropped so "eggs" and "egg" are the same word. */
+const normFood = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w))
+    .join(' ');
+
+/**
+ * A logged item is one of a step's foods when either name contains the other as whole words ("salmon" ~ "baked
+ * salmon fillet"), never inside a word ("egg" isn't "eggplant").
+ */
+export function sameFood(logged: string, food: string): boolean {
+  const a = normFood(logged);
+  const b = normFood(food);
+  return !!a && !!b && (` ${a} `.includes(` ${b} `) || ` ${b} `.includes(` ${a} `));
+}
+
+/**
+ * How earlier coaching steps landed, from what was logged in the UPTAKE_DAYS after each report. An `eat` step was
+ * taken up if one of its foods shows up; a `cut` step if its foods came up at most half as often as in the two
+ * weeks before. Habits and steps without foods can't be checked and are left out. "Not taken up" waits for the
+ * window to close; then the step rests until REST_DAYS after it. The latest report wins when the same foods were
+ * suggested more than once.
+ */
+export function recommendationOutcomes(
+  reports: { log_date: string; report_json: string }[],
+  rows: { log_date: string; display_name: string | null; status: string; food_id: string | null }[],
+  reviewed: string,
+): RecommendationOutcomes {
+  const items = rows.filter((r) => counted(r.status) && r.food_id && r.display_name);
+  const countIn = (foods: string[], from: string, to: string) =>
+    items.filter((r) => r.log_date >= from && r.log_date <= to && foods.some((f) => sameFood(r.display_name!, f))).length;
+  const out: RecommendationOutcomes = { taken_up: [], resting: [], rested: [] };
+  const seen = new Set<string>();
+  for (const rep of [...reports].sort((a, b) => b.log_date.localeCompare(a.log_date))) {
+    let report: CoachReport;
+    try {
+      report = JSON.parse(rep.report_json) as CoachReport;
+    } catch {
+      continue;
+    }
+    for (const step of report.coaching ?? []) {
+      const foods = (step.foods ?? []).filter((f) => normFood(f));
+      if ((step.kind !== 'eat' && step.kind !== 'cut') || !foods.length) continue;
+      const key = `${step.kind}|${foods.map(normFood).sort().join('|')}`;
+      if (seen.has(key)) continue;
+      const from = addDays(rep.log_date, 1);
+      const windowEnd = addDays(rep.log_date, UPTAKE_DAYS);
+      const to = windowEnd < reviewed ? windowEnd : reviewed;
+      const loggedDays = new Set(items.filter((r) => r.log_date >= from && r.log_date <= to).map((r) => r.log_date)).size;
+      if (loggedDays < 2) continue; // too soon to tell
+      let took: boolean;
+      if (step.kind === 'eat') took = countIn(foods, from, to) > 0;
+      else {
+        const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+        const before = countIn(foods, addDays(rep.log_date, -13), rep.log_date) / 14;
+        const after = countIn(foods, from, to) / days;
+        took = after <= before / 2;
+      }
+      // Taking it up shows early; not taking it up only once the window has closed.
+      if (!took && windowEnd > reviewed) continue;
+      seen.add(key);
+      const base = { date: rep.log_date, title: step.title, kind: step.kind, foods };
+      if (took) out.taken_up.push(base);
+      else {
+        const until = addDays(windowEnd, REST_DAYS);
+        if (until > reviewed) out.resting.push({ ...base, until });
+        else out.rested.push(base);
+      }
+    }
+  }
+  out.taken_up = out.taken_up.slice(0, 8);
+  out.resting = out.resting.slice(0, 8);
+  out.rested = out.rested.slice(0, 5);
+  return out;
 }
 
 /** The same meal whatever the order its items were logged in. */
@@ -647,10 +753,16 @@ What else is in the digest:
 - changes: notable moves, this week vs the week before and the day vs this week.
 - plans: typical protein per meal (the median over 30 days, leaving out meals over 1,000 kcal), past meals from THEIR log that hit protein_bar_g (by meal type), and this
   week's biggest fat sources. Use these for concrete plans: real meals they've eaten, by name, with their numbers.
-- ideas: material for "to_try" (below): meals_not_lately (good meals from their log, by protein and fiber, that haven't
+- ideas: material for try notes (below): meals_not_lately (good meals from their log, by protein and fiber, that haven't
   come back in two weeks), foods_not_lately (foods they ate more than once, then stopped), saved_not_lately (favorites
   and recipes they saved but haven't eaten this month). new_foods_week is what they tried for the first time this week.
-- previous_reports: the headlines, coaching and things to try you gave in the last few days.
+- previous_reports: the headlines and coaching you gave in the last few days.
+- recommendations: how your earlier coaching steps landed, judged from what they logged in the week after.
+  taken_up: steps they acted on; that kind of advice works for them, so build on it (the next step, a variation),
+  and a short mention in wins is fine. resting: steps they didn't pick up, which means they're not interested in
+  that right now, nothing more. Leave those foods out of that kind of step until "until", and never mention that
+  they didn't do it. rested: steps whose rest is over; you may bring one back, in a different form or at a
+  different meal. Lean toward the kinds of steps they take up.
 - meal_plan (when present): a meal plan the app's nutritionist drafted from your coaching. It is OPTIONAL: a menu of
   ideas they can use when they feel like it, not something they owe you. Your coaching is about what they actually
   eat. When a coaching step is about what to eat, you may name a planned meal from coming_up as one option, next to
@@ -671,21 +783,21 @@ Rules:
 - Use only numbers in the digest; quote them (rounded) to be concrete. Never invent foods, days or values.
 - Be specific and kind, not generic. No medical advice or diagnoses; no shaming. Plain words, short sentences.
 - If "partial" is true, the reviewed day is still in progress: talk about it as "so far today".
-- Coaching items are concrete next steps for the coming days (e.g. a specific swap or addition using foods they
-  already eat, a logging habit), each with the reason from their data. 1 to 3 of them.
+- Never check up on earlier advice: no "did you try…", "you haven't…", "as I suggested". Advice they skipped is
+  simply resting.
 
-Things to try ("to_try", 2 to 4 ideas): a menu of optional ideas to keep eating interesting, separate from coaching.
-They are not assignments. Nothing tracks them, so never ask or imply whether they tried an earlier idea, and never
-count, praise or scold that. Write them as invitations ("if you want a change at lunch…"), not instructions.
-- Mix both kinds, at least one of each when you can:
-  - "familiar": builds on their own log. Bring back something from ideas.meals_not_lately, foods_not_lately or
-    saved_not_lately by name ("your salmon and haddock dinner from Nov 23 hit 56 g"); give a food from new_foods_week
-    a second outing; or a twist on a top food (same food, new way). Quote its numbers from the digest.
-  - "new": something they haven't logged, close to what they already eat (same cuisines, effort, ingredients) and
-    pointed at a gap in the digest (fiber, protein at one meal, fat share). Give no numbers for a new food or dish:
-    you don't have its nutrients. Say what it helps with in words ("beans add fiber and some protein").
-- Each one fits their targets and doesn't undo the coaching (no fat-heavy idea when fat is the problem).
-- Don't repeat an idea from previous_reports' to_try; offer different ones.
+Coaching: exactly 3 steps (fewer only if there's truly nothing to say), the most useful ones for the coming days,
+each with the reason from their data: a specific swap or addition using foods they already eat, a cut, or a habit.
+- kind: "eat" (eat more of foods), "cut" (eat less of foods) or "habit" (logging, timing, anything not one food).
+- foods: for eat and cut, the 1-3 foods the step is about, named as they appear in their log ("salmon", "sesame
+  chicken"), or plainly for something new ("black beans"). The app checks these against their log in the next days.
+- try (optional, when it fits the step): one thing to try for it.
+  - "familiar": from their own log. Bring back something from ideas.meals_not_lately, foods_not_lately or
+    saved_not_lately by name ("your salmon and haddock dinner from Nov 23 hit 56 g"), give a food from
+    new_foods_week a second outing, or a twist on a top food. Quote its numbers from the digest.
+  - "new": something they haven't logged, close to what they already eat (same cuisines, effort, ingredients).
+    Give no numbers for it: you don't have its nutrients. Say what it helps with in words ("beans add fiber").
+  Write it as an invitation ("if you want a change at lunch…"). Vary it from day to day; mix familiar and new.
 
 Return ONLY a JSON object:
 {
@@ -698,8 +810,9 @@ Return ONLY a JSON object:
   },
   "wins":  ["1-3 things going well"],
   "watch": ["0-3 things to keep an eye on"],
-  "coaching": [{"title": "short imperative", "detail": "1-2 sentences: what to do and why, from their data"}],
-  "to_try": [{"kind": "familiar" | "new", "title": "short idea", "detail": "1-2 sentences: what it is and why it might suit them"}],
+  "coaching": [{"title": "short imperative", "detail": "1-2 sentences: what to do and why, from their data",
+                "kind": "eat" | "cut" | "habit", "foods": ["food names; empty for habit"],
+                "try": {"kind": "familiar" | "new", "text": "one sentence"} or null}],
   "logging": {"summary": "1-2 sentences on how complete and accurate their logging is", "tips": ["0-2 specific tips"]}
 }`;
 
@@ -724,11 +837,19 @@ export function validateReport(raw: unknown): CoachReport {
     coaching: (Array.isArray(o.coaching) ? o.coaching : [])
       .filter((c: any) => c && typeof c.title === 'string' && typeof c.detail === 'string')
       .slice(0, 3)
-      .map((c: any) => ({ title: c.title.trim().slice(0, 120), detail: c.detail.trim().slice(0, 500) })),
-    to_try: (Array.isArray(o.to_try) ? o.to_try : [])
-      .filter((t: any) => t && typeof t.title === 'string' && t.title.trim() && typeof t.detail === 'string')
-      .slice(0, 4)
-      .map((t: any) => ({ title: t.title.trim().slice(0, 120), detail: t.detail.trim().slice(0, 500), kind: t.kind === 'new' ? 'new' : 'familiar' })),
+      .map((c: any): CoachingStep => {
+        const kind = c.kind === 'eat' || c.kind === 'cut' ? c.kind : 'habit';
+        const step: CoachingStep = {
+          title: c.title.trim().slice(0, 120),
+          detail: c.detail.trim().slice(0, 500),
+          kind,
+          foods: kind === 'habit' ? [] : strs(c.foods, 3).map((f) => f.slice(0, 60)),
+        };
+        const t = c.try;
+        const text = typeof t === 'string' ? t : typeof t?.text === 'string' ? t.text : '';
+        if (text.trim()) step.try = { kind: t?.kind === 'new' ? 'new' : 'familiar', text: text.trim().slice(0, 400) };
+        return step;
+      }),
     logging: {
       summary: typeof o.logging?.summary === 'string' ? o.logging.summary.trim().slice(0, 500) : '',
       tips: strs(o.logging?.tips, 3),
@@ -778,11 +899,21 @@ const PLAN_NAG = new RegExp(
 export const naggingText = (s: string) => PLAN_NAG.test(s);
 
 /**
- * Text that checks up on an earlier suggestion ("did you try the lentil soup?", "you still haven't tried…").
- * Things to try are optional and nothing tracks them, so following up on them is nagging too.
+ * Text that checks up on earlier advice ("did you try the lentil soup?", "you still haven't swapped…"). Advice
+ * that wasn't taken up just rests (recommendationOutcomes); saying so to the user is nagging.
+ * "You haven't had salmon since Nov 23" is history, not a check-up, and doesn't match.
  */
-const FOLLOW_UP =
-  /\b(?:did\s+you\s+(?:try|get\s+to|make)|have\s*n[o']t\s+(?:yet\s+)?(?:tried|made|gotten\s+to)|(?:still|never)\s+(?:haven't\s+|not\s+)?tried|as\s+I\s+suggested|(?:last|earlier)\s+(?:time|report)\s+I\s+suggested)\b/i;
+const FOLLOW_UP = new RegExp(
+  [
+    String.raw`\bdid\s+you\s+(?:try|get\s+to|make|add|swap|cut)\b`,
+    String.raw`\bhave\s*n[o']t\s+(?:yet\s+)?(?:tried|made|gotten\s+to|started|picked\s+up|taken\s+up|swapped|added|cut)\b`,
+    String.raw`\b(?:still|never)\s+(?:haven't\s+|not\s+)?(?:tried|started|swapped|picked\s+up)\b`,
+    String.raw`\byou\s+(?:didn't|did\s+not)\s+(?:try|pick\s+up|take\s+up|start|swap|add|cut|make)\b`,
+    String.raw`\bas\s+I\s+(?:suggested|recommended)\b`,
+    String.raw`\b(?:last|earlier)\s+(?:time|report|week)\s+I\s+(?:suggested|recommended)\b`,
+  ].join('|'),
+  'i',
+);
 
 export const followUpText = (s: string) => FOLLOW_UP.test(s);
 
@@ -791,19 +922,33 @@ export function planNag(report: CoachReport): string[] {
   return [report.headline, report.summary, ...report.watch, ...report.coaching.flatMap((c) => [c.title, c.detail])].filter(naggingText);
 }
 
-/** Things to try that check up on an earlier one. */
-export function tryNag(report: CoachReport): string[] {
-  return (report.to_try ?? []).flatMap((t) => [t.title, t.detail]).filter(followUpText);
+const stepText = (c: CoachingStep) => [c.title, c.detail, c.try?.text ?? ''];
+
+/** The parts of a report that check up on earlier advice. */
+export function followUpNag(report: CoachReport): string[] {
+  return [report.headline, report.summary, ...report.wins, ...report.watch, ...report.coaching.flatMap(stepText)].filter(followUpText);
 }
 
-/** Last resort when rewrites keep nagging: drop the nagging coaching, watch items and follow-up ideas (keeping at least one coaching step). */
+/** Coaching steps that bring back a resting step's foods for the same kind of step, with the step they repeat. */
+export function restingRepeats(report: CoachReport, resting: RecommendationOutcomes['resting']): { step: string; resting: string; until: string }[] {
+  const out: { step: string; resting: string; until: string }[] = [];
+  for (const c of report.coaching) {
+    const r = resting.find((r) => r.kind === c.kind && (c.foods ?? []).some((f) => r.foods.some((g) => sameFood(f, g))));
+    if (r) out.push({ step: c.title, resting: r.title, until: r.until });
+  }
+  return out;
+}
+
+const nagging = (s: string) => naggingText(s) || followUpText(s);
+
+/** Last resort when rewrites keep nagging: drop nagging coaching, watch items and wins (keeping at least one coaching step). */
 export function withoutPlanNag(report: CoachReport): CoachReport {
-  const coaching = report.coaching.filter((c) => !naggingText(c.title) && !naggingText(c.detail));
+  const coaching = report.coaching.filter((c) => !stepText(c).some(nagging));
   return {
     ...report,
     coaching: coaching.length ? coaching : report.coaching,
-    watch: report.watch.filter((w) => !naggingText(w)),
-    to_try: report.to_try?.filter((t) => !followUpText(t.title) && !followUpText(t.detail)),
+    watch: report.watch.filter((w) => !nagging(w)),
+    wins: report.wins.filter((w) => !followUpText(w)),
   };
 }
 
@@ -835,11 +980,19 @@ async function writeReport(env: Env, model: string, digest: Digest): Promise<Coa
       feedback = `Your report makes the meal plan itself the subject (${nag.map((t) => `"${t}"`).join(', ')}). The plan is optional and following it is never a problem to coach on. Write the report again about what they actually ate; you may name a planned meal only as one option among foods from their log. Same JSON format.`;
       continue;
     }
-    const followUp = tryNag(report);
+    // Advice they didn't take up rests quietly: no check-ups, and no bringing it back early.
+    const followUp = followUpNag(report);
     if (followUp.length) {
       if (attempt === 2) return withoutPlanNag(report);
       good ??= withoutPlanNag(report);
-      feedback = `Your things to try check up on earlier ideas (${followUp.map((t) => `"${t}"`).join(', ')}). They are optional and nothing tracks them: offer fresh ideas without asking or implying whether they tried anything. Same JSON format.`;
+      feedback = `Your report checks up on earlier advice (${followUp.map((t) => `"${t}"`).join(', ')}). Advice they didn't take up just means they're not interested right now: never mention it. Write the report again with fresh steps. Same JSON format.`;
+      continue;
+    }
+    const resting = restingRepeats(report, digest.recommendations.resting);
+    if (resting.length) {
+      if (attempt === 2) return report;
+      good ??= report;
+      feedback = `These coaching steps bring back advice that is resting: ${resting.map((r) => `"${r.step}" (like "${r.resting}", resting until ${r.until})`).join('; ')}. They didn't pick that up, so leave those foods out of that kind of step for now and choose a different lever, without mentioning it. Same JSON format.`;
       continue;
     }
     // Saying the same thing every morning is noise: ask once more for a change or an escalated plan.
