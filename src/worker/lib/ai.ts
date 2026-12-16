@@ -268,16 +268,16 @@ export function evalArithmetic(expr: string): number | null {
  * example schema, and arithmetic left in a number ("1/8c cheddar" -> `"amount": 1/8`), which is worked out.
  */
 export function relaxJson(s: string): string {
+  // Comments go first, so arithmetic followed by one (`1/8 // cup`) still ends where its value ends.
+  return workOutArithmetic(stripComments(s)).replace(/,(\s*[}\]])/g, '$1');
+}
+
+function stripComments(s: string): string {
   let out = '';
   let inStr = false;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
-    const expr = !inStr && /[\d(]/.test(ch) && ':[,'.includes(out.trimEnd().slice(-1)) ? ARITHMETIC.exec(s.slice(i)) : null;
-    const value = expr ? evalArithmetic(expr[0]) : null;
-    if (expr && value !== null) {
-      out += String(value);
-      i += expr[0].length - 1;
-    } else if (inStr) {
+    if (inStr) {
       out += ch;
       if (ch === '\\') out += s[++i] ?? '';
       else if (ch === '"') inStr = false;
@@ -293,7 +293,26 @@ export function relaxJson(s: string): string {
       i++;
     } else out += ch;
   }
-  return out.replace(/,(\s*[}\]])/g, '$1');
+  return out;
+}
+
+function workOutArithmetic(s: string): string {
+  let out = '';
+  let inStr = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    const expr = !inStr && /[\d(]/.test(ch) && ':[,'.includes(out.trimEnd().slice(-1)) ? ARITHMETIC.exec(s.slice(i)) : null;
+    const value = expr ? evalArithmetic(expr[0]) : null;
+    if (expr && value !== null) {
+      out += String(value);
+      i += expr[0].length - 1;
+      continue;
+    }
+    out += ch;
+    if (inStr && ch === '\\') out += s[++i] ?? '';
+    else if (ch === '"') inStr = !inStr;
+  }
+  return out;
 }
 
 /** Pull the first JSON object out of a model response (string or already-parsed). */
