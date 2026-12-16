@@ -426,6 +426,13 @@ b {
 .ticks.watch li::before {
   background: var(--clem-mustard);
 }
+.ticks.try li::before {
+  background: var(--clem-plum);
+}
+.ticks.try li span {
+  display: block;
+  opacity: 0.75;
+}
 
 footer {
   display: flex;

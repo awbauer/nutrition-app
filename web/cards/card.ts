@@ -7,7 +7,7 @@
  *                                 items and totals; open questions as tap-to-answer chips
  *   range get_range               a bar per day against the calorie target
  *   coach get_coach_report, run_coach
- *                                 headline, the week's tiles, coaching steps, logging score
+ *                                 headline, the week's tiles, coaching steps, things to try, logging score
  */
 import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables, type McpUiHostContext } from '@modelcontextprotocol/ext-apps';
 
@@ -174,6 +174,7 @@ function coachCard(p: Payload): string {
       <div><span class="muted">Logging</span><b>${score}</b></div></div>
   </section>
   ${r.coaching?.length ? `<ol class="coaching">${r.coaching.map((x: Rec) => `<li><b>${esc(x.title)}</b><span>${esc(x.detail)}</span></li>`).join('')}</ol>` : ''}
+  ${r.to_try?.length ? `<section><p class="eyebrow">Things to try</p><ul class="ticks try">${r.to_try.map((x: Rec) => `<li><b>${esc(x.title)}</b><span>${esc(x.detail)}</span></li>`).join('')}</ul></section>` : ''}
   <section class="two">
     ${r.wins?.length ? `<div><p class="eyebrow">Going well</p><ul class="ticks good">${r.wins.map((x: string) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     ${r.watch?.length ? `<div><p class="eyebrow">Keep an eye on</p><ul class="ticks watch">${r.watch.map((x: string) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}

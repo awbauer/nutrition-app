@@ -723,7 +723,7 @@ export function buildServer(api: Api, appUrl = ''): McpServer {
     {
       title: 'Coach report',
       description:
-        'The daily insights and coaching report: headline, observations for the day/week/month, wins, things to watch, coaching steps, logging quality, plus the numbers it was based on. Latest by default, or for a date. Also lists earlier reports.',
+        'The daily insights and coaching report: headline, observations for the day/week/month, wins, things to watch, coaching steps, things to try (optional ideas, familiar or new), logging quality, plus the numbers it was based on. Latest by default, or for a date. Also lists earlier reports.',
       inputSchema: z.object({
         date: z.string().optional().describe('YYYY-MM-DD'),
       }),
