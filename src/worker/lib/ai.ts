@@ -250,7 +250,7 @@ export function relaxJson(s: string): string {
   let inStr = false;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
-    const expr = !inStr && ch >= '0' && ch <= '9' && /[:[,]\s*$/.test(out) ? ARITHMETIC.exec(s.slice(i)) : null;
+    const expr = !inStr && ch >= '0' && ch <= '9' && ':[,'.includes(out.trimEnd().slice(-1)) ? ARITHMETIC.exec(s.slice(i, i + 64)) : null;
     const value = expr ? evalArithmetic(expr[0]) : null;
     if (expr && value !== null) {
       out += String(value);
