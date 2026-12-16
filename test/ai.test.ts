@@ -147,10 +147,18 @@ describe('model output validation', () => {
       ],
     });
   });
+  it('works out bracketed arithmetic, as the model wrote for "1/8c shredded cheddar"', () => {
+    const raw = '{"items": [{"name": "shredded cheddar", "amount": 0.125, "unit": "cup",\n "grams": (1/8) * 113, "confidence": 0.8}]}';
+    expect(extractJson(raw)).toEqual({ items: [{ name: 'shredded cheddar', amount: 0.125, unit: 'cup', grams: 14.125, confidence: 0.8 }] });
+    expect(extractJson('{"a": [ (2 + 3) * 4 , 10 - 4 ]}')).toEqual({ a: [20, 6] });
+    expect(extractJson('{"amount": 1/8 /* cup */, "b": 1/2 // half\n}')).toEqual({ amount: 0.125, b: 0.5 });
+  });
   it('still rejects a division by zero, or arithmetic it would only half read', () => {
     expect(() => extractJson('{"amount": 1/0}')).toThrow(/invalid JSON/);
     expect(() => extractJson('{"amount": 1/2e2}')).toThrow(/invalid JSON/);
     expect(() => extractJson('{"amount": 1+2.5e1}')).toThrow(/invalid JSON/);
+    expect(() => extractJson('{"amount": (1/2}')).toThrow(/invalid JSON/);
+    expect(() => extractJson('{"amount": 1 2}')).toThrow(/invalid JSON/);
   });
   it('normalises fields and drops bad questions', () => {
     const v = validateOutput({

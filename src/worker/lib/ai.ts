@@ -221,25 +221,46 @@ export class ModelOutputError extends Error {}
 
 /**
  * Arithmetic where a number belongs: a fraction (`1/8`), a mixed number (`1 1/2`), or a sum or product
- * the model didn't finish (`30 * 0.7`, `21 + 28`). Only +, * and / between plain decimals, so a negative
- * number is left alone, and an operand in exponent form (`2e2`) leaves the whole thing invalid, not half worked out.
+ * the model didn't finish (`30 * 0.7`, `(1/8) * 11`). The run must end where a JSON value ends, so an
+ * operand in exponent form (`2e2`) leaves the whole thing invalid rather than half worked out.
  */
-const ARITHMETIC = /^(?:\d+\s+(?=\d+(?:\.\d+)?\s*\/))?\d+(?:\.\d+)?(?:\s*[+*/]\s*\d+(?:\.\d+)?)+(?![\d.eE])/;
+const ARITHMETIC = /^[\d.+\-*/()\s]+?(?=\s*[,}\]])/;
 
-function evalArithmetic(expr: string): number | null {
-  // A mixed number is a whole number plus a fraction.
-  const src = expr.trim().replace(/^(\d+)\s+(?=\d)/, '$1+');
-  let total = 0;
-  for (const term of src.split('+')) {
-    const [first, ...rest] = term.split(/([*/])/).map((t) => t.trim());
-    let v = Number(first);
-    for (let k = 0; k < rest.length; k += 2) {
-      const n = Number(rest[k + 1]);
-      v = rest[k] === '*' ? v * n : v / n;
+/** Value of `+ - * /` arithmetic with parentheses over plain decimals, or null if it isn't that. */
+export function evalArithmetic(expr: string): number | null {
+  // A mixed number at the start is a whole number plus a fraction.
+  const src = expr.trim().replace(/^(\d+)\s+(?=\d+(?:\.\d+)?\s*\/)/, '$1+');
+  const tokens = src.match(/\d+(?:\.\d+)?|[-+*/()]|\S/g) ?? [];
+  // Two numbers side by side ("1 2") aren't arithmetic.
+  if (/\d\s+[\d(]|\)\s*[\d(]/.test(src) || !tokens.some((t) => '+-*/'.includes(t))) return null;
+  let k = 0;
+  const num = (t: string | undefined) => t !== undefined && /^\d/.test(t);
+  const primary = (): number => {
+    const t = tokens[k++];
+    if (num(t)) return Number(t);
+    if (t === '(') {
+      const v = sum();
+      if (tokens[k++] !== ')') throw new Error('unbalanced');
+      return v;
     }
-    total += v;
+    throw new Error('unexpected token');
+  };
+  const product = (): number => {
+    let v = primary();
+    while (tokens[k] === '*' || tokens[k] === '/') v = tokens[k++] === '*' ? v * primary() : v / primary();
+    return v;
+  };
+  const sum = (): number => {
+    let v = product();
+    while (tokens[k] === '+' || tokens[k] === '-') v = tokens[k++] === '+' ? v + product() : v - product();
+    return v;
+  };
+  try {
+    const v = sum();
+    return k === tokens.length && Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : null;
+  } catch {
+    return null;
   }
-  return Number.isFinite(total) ? Math.round(total * 1e4) / 1e4 : null;
 }
 
 /**
@@ -247,16 +268,16 @@ function evalArithmetic(expr: string): number | null {
  * example schema, and arithmetic left in a number ("1/8c cheddar" -> `"amount": 1/8`), which is worked out.
  */
 export function relaxJson(s: string): string {
+  // Comments go first, so arithmetic followed by one (`1/8 // cup`) still ends where its value ends.
+  return workOutArithmetic(stripComments(s)).replace(/,(\s*[}\]])/g, '$1');
+}
+
+function stripComments(s: string): string {
   let out = '';
   let inStr = false;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
-    const expr = !inStr && ch >= '0' && ch <= '9' && ':[,'.includes(out.trimEnd().slice(-1)) ? ARITHMETIC.exec(s.slice(i)) : null;
-    const value = expr ? evalArithmetic(expr[0]) : null;
-    if (expr && value !== null) {
-      out += String(value);
-      i += expr[0].length - 1;
-    } else if (inStr) {
+    if (inStr) {
       out += ch;
       if (ch === '\\') out += s[++i] ?? '';
       else if (ch === '"') inStr = false;
@@ -272,7 +293,26 @@ export function relaxJson(s: string): string {
       i++;
     } else out += ch;
   }
-  return out.replace(/,(\s*[}\]])/g, '$1');
+  return out;
+}
+
+function workOutArithmetic(s: string): string {
+  let out = '';
+  let inStr = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    const expr = !inStr && /[\d(]/.test(ch) && ':[,'.includes(out.trimEnd().slice(-1)) ? ARITHMETIC.exec(s.slice(i)) : null;
+    const value = expr ? evalArithmetic(expr[0]) : null;
+    if (expr && value !== null) {
+      out += String(value);
+      i += expr[0].length - 1;
+      continue;
+    }
+    out += ch;
+    if (inStr && ch === '\\') out += s[++i] ?? '';
+    else if (ch === '"') inStr = !inStr;
+  }
+  return out;
 }
 
 /** Pull the first JSON object out of a model response (string or already-parsed). */
