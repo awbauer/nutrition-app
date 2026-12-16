@@ -1,7 +1,18 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import type { Env } from '../src/worker/env';
-import { coachDigest, followUpText, generateReport, loggingScore, naggingText, runDueReports, validateReport, withoutPlanNag, type PeriodStats } from '../src/worker/lib/coach';
+import {
+  coachDigest,
+  followUpText,
+  generateReport,
+  loggingScore,
+  naggingText,
+  recommendationOutcomes,
+  runDueReports,
+  validateReport,
+  withoutPlanNag,
+  type PeriodStats,
+} from '../src/worker/lib/coach';
 import { api } from './helpers';
 
 const REPORT = {
@@ -323,36 +334,77 @@ describe('things to try', () => {
     expect(d.ideas.saved_not_lately).toEqual([{ name: 'usual bar', kind: 'favorite' }]);
   });
 
-  it('keeps well-formed ideas, carries their titles forward, and rewrites ideas that check up on earlier ones', async () => {
-    const report = validateReport({
+  it("keeps each coaching step's kind, foods and try note", () => {
+    const r = validateReport({
       ...REPORT,
-      to_try: [
-        { kind: 'new', title: 'Lentil soup for lunch', detail: 'Lentils add fiber.' },
-        { kind: 'whatever', title: 'Bring back the chili', detail: 'It hit 40 g.' },
-        { title: 'no detail' },
-        { kind: 'new', title: 'a', detail: 'b' },
-        { kind: 'new', title: 'c', detail: 'd' },
-        { kind: 'new', title: 'e', detail: 'f' },
+      coaching: [
+        { title: 'Add beans to lunch', detail: 'Fiber is low.', kind: 'eat', foods: ['black beans'], try: { kind: 'new', text: 'A black bean bowl.' } },
+        { title: 'Trim sesame chicken', detail: 'Top fat source.', kind: 'cut', foods: ['sesame chicken'], try: null },
+        { title: 'Log lunch', detail: 'Often missing.', kind: 'whatever', foods: ['ignored'], try: 'A photo is enough.' },
       ],
     });
-    expect(report.to_try).toHaveLength(4);
-    expect(report.to_try![0]).toEqual({ kind: 'new', title: 'Lentil soup for lunch', detail: 'Lentils add fiber.' });
-    expect(report.to_try![1]!.kind).toBe('familiar');
-    expect(validateReport(REPORT).to_try).toEqual([]);
+    expect(r.coaching[0]).toEqual({ title: 'Add beans to lunch', detail: 'Fiber is low.', kind: 'eat', foods: ['black beans'], try: { kind: 'new', text: 'A black bean bowl.' } });
+    expect(r.coaching[1]).toEqual({ title: 'Trim sesame chicken', detail: 'Top fat source.', kind: 'cut', foods: ['sesame chicken'] });
+    expect(r.coaching[2]).toMatchObject({ kind: 'habit', foods: [], try: { kind: 'familiar', text: 'A photo is enough.' } });
+  });
 
-    for (const t of ['Did you try the lentil soup?', "You still haven't tried the chili", "You haven't made the overnight oats yet", 'As I suggested, swap in beans'])
+  it('learns which steps were taken up, and rests the others', () => {
+    const report = (date: string, coaching: object[]) => ({ log_date: date, report_json: JSON.stringify({ ...REPORT, coaching }) });
+    const item = (log_date: string, display_name: string) => ({ log_date, display_name, status: 'completed', food_id: 'f' });
+    const rows = [
+      // Two weeks before Nov 1: sesame chicken 4 times.
+      ...['10-20', '10-23', '10-26', '10-29'].map((d) => item(`2026-${d}`, 'Sesame Chicken')),
+      // After Nov 1: baked salmon twice, sesame chicken once (a big cut), no lentils; toast every day.
+      item('2026-11-03', 'baked salmon fillet'),
+      item('2026-11-05', 'salmon'),
+      item('2026-11-04', 'sesame chicken'),
+      ...['11-02', '11-03', '11-04', '11-05', '11-06', '11-10', '11-12', '11-13'].map((d) => item(`2026-${d}`, 'toast')),
+    ];
+    const reports = [
+      report('2026-11-01', [
+        { title: 'Have salmon at dinner', detail: '', kind: 'eat', foods: ['salmon'] },
+        { title: 'Trim sesame chicken', detail: '', kind: 'cut', foods: ['sesame chicken'] },
+        { title: 'Try lentil soup', detail: '', kind: 'eat', foods: ['lentil soup'] },
+        { title: 'Log lunch', detail: '', kind: 'habit', foods: [] },
+      ]),
+      // Too soon to tell: only one logged day since.
+      report('2026-11-12', [{ title: 'Add Greek yogurt', detail: '', kind: 'eat', foods: ['greek yogurt'] }]),
+      // An old report without kinds (before coach-v6) is skipped.
+      report('2026-10-25', [{ title: 'Eat more fiber', detail: '' }]),
+    ];
+    const o = recommendationOutcomes(reports, rows, '2026-11-13');
+    expect(o.taken_up.map((s) => s.title)).toEqual(['Have salmon at dinner', 'Trim sesame chicken']);
+    expect(o.resting).toEqual([{ date: '2026-11-01', title: 'Try lentil soup', kind: 'eat', foods: ['lentil soup'], until: '2026-11-22' }]);
+    expect(o.rested).toEqual([]);
+    // Mid-week, salmon already counts as taken up, but lentils aren't judged until the week is over.
+    const mid = recommendationOutcomes(reports, rows, '2026-11-06');
+    expect(mid.taken_up.map((s) => s.title)).toContain('Have salmon at dinner');
+    expect(mid.resting).toEqual([]);
+    // After the rest it may come back.
+    expect(recommendationOutcomes(reports, rows, '2026-11-25').rested.map((s) => s.title)).toEqual(['Try lentil soup']);
+  });
+
+  it('never checks up on earlier advice, and keeps resting advice out until its rest is over', async () => {
+    for (const t of [
+      'Did you try the lentil soup?',
+      "You still haven't tried the chili",
+      "You haven't swapped the Oreos yet",
+      "You didn't pick up the salmon idea",
+      'As I suggested, swap in beans',
+    ])
       expect(followUpText(t), t).toBe(true);
-    for (const t of ['Try lentil soup for lunch', 'Your chili from Oct 27 hit 40 g', 'You tried pistachios this week; they work as a snack'])
+    for (const t of ['Try lentil soup for lunch', "Your chili from Oct 27 hit 40 g, and you haven't had it in three weeks", 'You tried pistachios this week'])
       expect(followUpText(t), t).toBe(false);
 
-    const { log, user } = await setup('coach-try-nag@example.test');
-    await log('lunch', '2026-11-12T12:00:00Z');
-    await log('lunch', '2026-11-13T12:00:00Z');
+    const { log, user } = await setup('coach-learn@example.test');
+    for (const d of ['11-03', '11-05', '11-07', '11-09', '11-11', '11-13']) await log('lunch', `2026-${d}T12:00:00Z`);
+    const lentils = { title: 'Add lentil soup at lunch', detail: 'Fiber is low.', kind: 'eat', foods: ['lentil soup'] };
     const seen: any[] = [];
     const answers = [
-      { ...REPORT, headline: 'Lunch is steady at 45 g', to_try: [{ kind: 'familiar', title: 'Chicken & rice with salsa', detail: 'Same lunch, new flavor.' }] },
-      { ...REPORT, headline: 'Two lunches logged this week', to_try: [{ kind: 'new', title: 'Black bean bowl', detail: 'Did you try the salsa idea yet?' }] },
-      { ...REPORT, headline: 'Two lunches logged this week', to_try: [{ kind: 'new', title: 'Black bean bowl', detail: 'Beans add fiber.' }] },
+      { ...REPORT, headline: 'Lunch is steady at 45 g', coaching: [lentils] },
+      { ...REPORT, headline: 'Fiber is the gap at lunch', coaching: [{ ...lentils, try: { kind: 'new', text: 'Did you try the soup yet?' } }] },
+      { ...REPORT, headline: 'Fiber is the gap at lunch', coaching: [{ ...lentils, title: 'Have lentil soup tomorrow' }] },
+      { ...REPORT, headline: 'Fiber is the gap at lunch', coaching: [{ title: 'Add beans to your rice', detail: 'Beans add fiber.', kind: 'eat', foods: ['black beans'] }] },
     ];
     const ai = {
       run: async (_m: string, input: { messages: { role: string; content: string }[] }) => {
@@ -361,19 +413,21 @@ describe('things to try', () => {
       },
     } as unknown as Ai;
     const runEnv = { ...(env as unknown as Env), HISTORY: undefined, AI: ai } as Env;
-    await generateReport(runEnv, user, '2026-11-12', false);
-    const second = await generateReport(runEnv, user, '2026-11-13', false);
-    expect(JSON.parse(seen[1][1].content).previous_reports[0].to_try).toEqual(['Chicken & rice with salsa']);
-    expect(seen[2].at(-1).content).toMatch(/check up on earlier ideas/);
-    expect(second.report?.to_try?.[0]?.detail).toBe('Beans add fiber.');
-    // Last resort drops only the follow-up.
+    await generateReport(runEnv, user, '2026-11-03', false);
+    const r = await generateReport(runEnv, user, '2026-11-13', false);
+    // A week of lunches without lentil soup: the step rests, and the coach heard about it.
+    expect(JSON.parse(seen[1][1].content).recommendations.resting[0]).toMatchObject({ title: 'Add lentil soup at lunch', until: '2026-11-24' });
+    expect(seen[2].at(-1).content).toMatch(/checks up on earlier advice/);
+    expect(seen[3].at(-1).content).toMatch(/resting.*Add lentil soup at lunch.*2026-11-24/);
+    expect(r.report?.coaching[0]?.title).toBe('Add beans to your rice');
+    // Last resort drops only the check-up.
     const kept = withoutPlanNag({
       ...REPORT,
-      to_try: [
-        { kind: 'new', title: 'Did you try the soup?', detail: 'x' },
-        { kind: 'new', title: 'Soup', detail: 'y' },
+      coaching: [
+        { title: 'Soup', detail: 'Did you try the soup?' },
+        { title: 'Beans', detail: 'y' },
       ],
     } as any);
-    expect(kept.to_try?.map((t) => t.title)).toEqual(['Soup']);
+    expect(kept.coaching.map((c) => c.title)).toEqual(['Beans']);
   });
 });

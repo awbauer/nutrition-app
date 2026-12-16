@@ -1,6 +1,6 @@
 /**
- * Coach screen: the AI coach's report on your last day, week and month (coaching, things to try, wins, what to
- * watch), with the week's stats and earlier reports,
+ * Coach screen: the AI coach's report on your last day, week and month (three coaching steps, each with an
+ * optional something-to-try note; wins; what to watch), with the week's stats and earlier reports,
  * and the Meal plan tab (MealPlan.tsx), the nutritionist's week of meals built on the coach's advice (#meal-plan opens it).
  *
  * Calls GET /api/coach, GET /api/coach/:date and POST /api/coach/run for "Update now" (src/worker/routes/coach.ts;
@@ -46,9 +46,7 @@ interface Report {
   periods: { day: string[]; week: string[]; month: string[] };
   wins: string[];
   watch: string[];
-  coaching: { title: string; detail: string }[];
-  /** Optional ideas; missing on reports written before things to try existed. */
-  to_try?: { title: string; detail: string; kind: 'familiar' | 'new' }[];
+  coaching: { title: string; detail: string; try?: { kind: 'familiar' | 'new'; text: string } }[];
   logging: { summary: string; tips: string[] };
 }
 interface Stored {
@@ -200,9 +198,20 @@ function ReportView(props: { stored: Stored; label: string; compact?: boolean; o
             {r.coaching.map((c, i) => (
               <li class="card flex gap-3 p-4">
                 <span class="num flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-semibold text-accent-ink">{i + 1}</span>
-                <div>
+                <div class="min-w-0">
                   <p class="font-semibold">{c.title}</p>
                   <p class="mt-0.5 text-sm text-ink-2">{c.detail}</p>
+                  {c.try && (
+                    <p class="mt-2 flex gap-2 rounded-xl bg-sunken px-3 py-2 text-sm">
+                      <span class="mt-0.5 shrink-0 text-plum" aria-hidden="true">
+                        {c.try.kind === 'new' ? <Lightbulb size={16} /> : <RotateCcw size={16} />}
+                      </span>
+                      <span>
+                        <span class="font-medium">{c.try.kind === 'new' ? 'Something new: ' : 'From your log: '}</span>
+                        {c.try.text}
+                      </span>
+                    </p>
+                  )}
                 </div>
               </li>
             ))}
@@ -212,29 +221,6 @@ function ReportView(props: { stored: Stored; label: string; compact?: boolean; o
               Plan this week's meals around this <ChevronRight size={16} aria-hidden="true" />
             </button>
           )}
-        </section>
-      )}
-
-      {(r.to_try?.length ?? 0) > 0 && (
-        <section class="flex flex-col gap-2">
-          <div>
-            <p class="eyebrow">Things to try</p>
-            <p class="mt-0.5 text-sm text-ink-2">Ideas for when you want a change. No pressure.</p>
-          </div>
-          <ul class="grid gap-2 md:grid-cols-2">
-            {r.to_try!.map((t) => (
-              <li class="card flex gap-3 p-4">
-                <span class="mt-0.5 shrink-0 text-plum" aria-hidden="true">
-                  {t.kind === 'new' ? <Lightbulb size={18} /> : <RotateCcw size={18} />}
-                </span>
-                <div class="min-w-0">
-                  <p class="text-xs font-medium text-ink-2">{t.kind === 'new' ? 'Something new' : 'From your log'}</p>
-                  <p class="font-semibold">{t.title}</p>
-                  <p class="mt-0.5 text-sm text-ink-2">{t.detail}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
         </section>
       )}
 

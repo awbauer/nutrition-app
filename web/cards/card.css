@@ -210,7 +210,7 @@ b {
 }
 .items .kcal {
   grid-column: 2;
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
   align-self: center;
   font-variant-numeric: tabular-nums;
 }
@@ -380,7 +380,7 @@ b {
 }
 .coaching li::before {
   content: counter(c);
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
   width: 24px;
   height: 24px;
   border-radius: 99px;
@@ -393,6 +393,13 @@ b {
 }
 .coaching span {
   color: var(--ink2);
+}
+.coaching em {
+  grid-column: 2;
+  margin-top: 4px;
+  font-style: normal;
+  font-size: 0.92em;
+  color: var(--clem-plum);
 }
 .two {
   display: grid;
@@ -425,13 +432,6 @@ b {
 }
 .ticks.watch li::before {
   background: var(--clem-mustard);
-}
-.ticks.try li::before {
-  background: var(--clem-plum);
-}
-.ticks.try li span {
-  display: block;
-  opacity: 0.75;
 }
 
 footer {
