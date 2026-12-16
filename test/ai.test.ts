@@ -147,8 +147,10 @@ describe('model output validation', () => {
       ],
     });
   });
-  it('still rejects a division by zero', () => {
+  it('still rejects a division by zero, or arithmetic it would only half read', () => {
     expect(() => extractJson('{"amount": 1/0}')).toThrow(/invalid JSON/);
+    expect(() => extractJson('{"amount": 1/2e2}')).toThrow(/invalid JSON/);
+    expect(() => extractJson('{"amount": 1+2.5e1}')).toThrow(/invalid JSON/);
   });
   it('normalises fields and drops bad questions', () => {
     const v = validateOutput({

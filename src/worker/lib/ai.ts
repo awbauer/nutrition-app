@@ -221,9 +221,10 @@ export class ModelOutputError extends Error {}
 
 /**
  * Arithmetic where a number belongs: a fraction (`1/8`), a mixed number (`1 1/2`), or a sum or product
- * the model didn't finish (`30 * 0.7`, `21 + 28`). Only +, * and /, so a negative number is left alone.
+ * the model didn't finish (`30 * 0.7`, `21 + 28`). Only +, * and / between plain decimals, so a negative
+ * number is left alone, and an operand in exponent form (`2e2`) leaves the whole thing invalid, not half worked out.
  */
-const ARITHMETIC = /^(?:\d+\s+(?=\d+(?:\.\d+)?\s*\/))?\d+(?:\.\d+)?(?:\s*[+*/]\s*\d+(?:\.\d+)?)+/;
+const ARITHMETIC = /^(?:\d+\s+(?=\d+(?:\.\d+)?\s*\/))?\d+(?:\.\d+)?(?:\s*[+*/]\s*\d+(?:\.\d+)?)+(?![\d.eE])/;
 
 function evalArithmetic(expr: string): number | null {
   // A mixed number is a whole number plus a fraction.
@@ -250,7 +251,7 @@ export function relaxJson(s: string): string {
   let inStr = false;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
-    const expr = !inStr && ch >= '0' && ch <= '9' && ':[,'.includes(out.trimEnd().slice(-1)) ? ARITHMETIC.exec(s.slice(i, i + 64)) : null;
+    const expr = !inStr && ch >= '0' && ch <= '9' && ':[,'.includes(out.trimEnd().slice(-1)) ? ARITHMETIC.exec(s.slice(i)) : null;
     const value = expr ? evalArithmetic(expr[0]) : null;
     if (expr && value !== null) {
       out += String(value);
