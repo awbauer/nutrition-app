@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import type { Env } from '../src/worker/env';
-import { coachDigest, generateReport, loggingScore, naggingText, runDueReports, validateReport, withoutPlanNag, type PeriodStats } from '../src/worker/lib/coach';
+import { coachDigest, followUpText, generateReport, loggingScore, naggingText, runDueReports, validateReport, withoutPlanNag, type PeriodStats } from '../src/worker/lib/coach';
 import { api } from './helpers';
 
 const REPORT = {
@@ -281,5 +281,99 @@ describe('coach v2: macro split, streaks, changes, plans, no repeats', () => {
     } as any);
     expect(kept.coaching.map((c) => c.title)).toEqual(['Add eggs at breakfast']);
     expect(kept.watch).toEqual(['Sodium is creeping up']);
+  });
+});
+
+describe('things to try', () => {
+  it('offers good meals and foods that have not come back lately, and saved favorites not eaten this month', async () => {
+    const email = 'coach-try@example.test';
+    const E = { DEV_USER_EMAIL: email };
+    const mk = async (name: string, kcal: number, p: number, fiber: number) =>
+      (await api('/foods', { method: 'POST', json: { name, serving_grams: 100, per_serving: { ENERC_KCAL: kcal, PROCNT: p, FAT: 10, CHOCDF: 30, FIBTG: fiber } } }, E)).data
+        .id as string;
+    const chili = await mk('turkey bean chili', 450, 40, 12);
+    const lentils = await mk('lentil soup', 300, 18, 10);
+    const toast = await mk('toast', 200, 6, 2);
+    const oil = await mk('olive oil', 30, 0, 0);
+    const bar = await mk('protein bar', 200, 20, 3);
+    await api('/goals', { method: 'PUT', json: { energy: 2000, protein: 150 } }, E);
+    await (env as unknown as Env).DB.prepare(`UPDATE goal SET start_date = '2026-09-01' WHERE user_id = (SELECT id FROM users WHERE email = ?)`).bind(email).run();
+    const log = (meal_type: string, at: string, food_id: string, display_name: string) =>
+      api('/intake', { method: 'POST', json: { meal_type, occurrence_at: at, merge: false, items: [{ food_id, amount: 1, unit: 'serving', display_name }] } }, E);
+    // A month ago: chili and lentil soup (twice each), a splash of oil on its own (not a meal worth repeating). Lately: toast, and the lentil soup once more.
+    for (const d of ['10-20', '10-27']) {
+      await log('dinner', `2026-${d}T19:00:00Z`, chili, 'turkey bean chili');
+      await log('lunch', `2026-${d}T12:00:00Z`, lentils, 'lentil soup');
+      await log('dinner', `2026-${d}T19:05:00Z`, oil, 'olive oil');
+    }
+    for (const d of ['11-10', '11-11', '11-12']) await log('breakfast', `2026-${d}T08:00:00Z`, toast, 'toast');
+    await log('lunch', '2026-11-12T12:00:00Z', lentils, 'lentil soup');
+    await api('/foods/favorites', { method: 'POST', json: { name: 'usual bar', food_id: bar, amount: 1, unit: 'serving' } }, E);
+    await api('/foods/favorites', { method: 'POST', json: { name: 'toast', food_id: toast, amount: 1, unit: 'serving' } }, E);
+
+    const user = await (env as unknown as Env).DB.prepare('SELECT id, access_sub, email, timezone FROM users WHERE email = ?').bind(email).first<any>();
+    const d = await coachDigest((env as unknown as Env).DB, user, '2026-11-13');
+    // The chili dinner (40 g protein, 12 g fiber) is back on offer; the lentil soup came back this week, so it isn't.
+    expect(d.ideas.meals_not_lately.map((m) => m.items)).toEqual([['turkey bean chili']]);
+    expect(d.ideas.meals_not_lately[0]).toMatchObject({ meal_type: 'dinner', protein_g: 40, fiber_g: 12 });
+    // Foods: chili, not the oil (too small to be a food idea) or the soup (eaten lately).
+    expect(d.ideas.foods_not_lately.map((f) => f.name)).toEqual(['turkey bean chili']);
+    expect(d.ideas.foods_not_lately[0]).toMatchObject({ times: 2, last_date: '2026-10-27', protein_g_per_time: 40, fiber_g_per_time: 12 });
+    // Favorites: the bar was never eaten; toast is eaten all the time.
+    expect(d.ideas.saved_not_lately).toEqual([{ name: 'usual bar', kind: 'favorite' }]);
+  });
+
+  it('keeps well-formed ideas, carries their titles forward, and rewrites ideas that check up on earlier ones', async () => {
+    const report = validateReport({
+      ...REPORT,
+      to_try: [
+        { kind: 'new', title: 'Lentil soup for lunch', detail: 'Lentils add fiber.' },
+        { kind: 'whatever', title: 'Bring back the chili', detail: 'It hit 40 g.' },
+        { title: 'no detail' },
+        { kind: 'new', title: 'a', detail: 'b' },
+        { kind: 'new', title: 'c', detail: 'd' },
+        { kind: 'new', title: 'e', detail: 'f' },
+      ],
+    });
+    expect(report.to_try).toHaveLength(4);
+    expect(report.to_try![0]).toEqual({ kind: 'new', title: 'Lentil soup for lunch', detail: 'Lentils add fiber.' });
+    expect(report.to_try![1]!.kind).toBe('familiar');
+    expect(validateReport(REPORT).to_try).toEqual([]);
+
+    for (const t of ['Did you try the lentil soup?', "You still haven't tried the chili", "You haven't made the overnight oats yet", 'As I suggested, swap in beans'])
+      expect(followUpText(t), t).toBe(true);
+    for (const t of ['Try lentil soup for lunch', 'Your chili from Oct 27 hit 40 g', 'You tried pistachios this week; they work as a snack'])
+      expect(followUpText(t), t).toBe(false);
+
+    const { log, user } = await setup('coach-try-nag@example.test');
+    await log('lunch', '2026-11-12T12:00:00Z');
+    await log('lunch', '2026-11-13T12:00:00Z');
+    const seen: any[] = [];
+    const answers = [
+      { ...REPORT, headline: 'Lunch is steady at 45 g', to_try: [{ kind: 'familiar', title: 'Chicken & rice with salsa', detail: 'Same lunch, new flavor.' }] },
+      { ...REPORT, headline: 'Two lunches logged this week', to_try: [{ kind: 'new', title: 'Black bean bowl', detail: 'Did you try the salsa idea yet?' }] },
+      { ...REPORT, headline: 'Two lunches logged this week', to_try: [{ kind: 'new', title: 'Black bean bowl', detail: 'Beans add fiber.' }] },
+    ];
+    const ai = {
+      run: async (_m: string, input: { messages: { role: string; content: string }[] }) => {
+        seen.push(input.messages);
+        return { response: answers.shift() };
+      },
+    } as unknown as Ai;
+    const runEnv = { ...(env as unknown as Env), HISTORY: undefined, AI: ai } as Env;
+    await generateReport(runEnv, user, '2026-11-12', false);
+    const second = await generateReport(runEnv, user, '2026-11-13', false);
+    expect(JSON.parse(seen[1][1].content).previous_reports[0].to_try).toEqual(['Chicken & rice with salsa']);
+    expect(seen[2].at(-1).content).toMatch(/check up on earlier ideas/);
+    expect(second.report?.to_try?.[0]?.detail).toBe('Beans add fiber.');
+    // Last resort drops only the follow-up.
+    const kept = withoutPlanNag({
+      ...REPORT,
+      to_try: [
+        { kind: 'new', title: 'Did you try the soup?', detail: 'x' },
+        { kind: 'new', title: 'Soup', detail: 'y' },
+      ],
+    } as any);
+    expect(kept.to_try?.map((t) => t.title)).toEqual(['Soup']);
   });
 });

@@ -1,12 +1,13 @@
 /**
- * Coach screen: the AI coach's report on your last day, week and month, with the week's stats and earlier reports,
+ * Coach screen: the AI coach's report on your last day, week and month (coaching, things to try, wins, what to
+ * watch), with the week's stats and earlier reports,
  * and the Meal plan tab (MealPlan.tsx), the nutritionist's week of meals built on the coach's advice (#meal-plan opens it).
  *
  * Calls GET /api/coach, GET /api/coach/:date and POST /api/coach/run for "Update now" (src/worker/routes/coach.ts;
  * reports are written by src/worker/lib/coach.ts each morning). A 409 means a report is already being written.
  * Also shows how often the AI's items needed fixing, from the meal change log.
  */
-import { CheckCircle2, ChevronRight, Eye, RefreshCw, Sparkles } from 'lucide-preact';
+import { CheckCircle2, ChevronRight, Eye, Lightbulb, RefreshCw, RotateCcw, Sparkles } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError } from '../api';
 import { dayLabel, kcal } from '../format';
@@ -46,6 +47,8 @@ interface Report {
   wins: string[];
   watch: string[];
   coaching: { title: string; detail: string }[];
+  /** Optional ideas; missing on reports written before things to try existed. */
+  to_try?: { title: string; detail: string; kind: 'familiar' | 'new' }[];
   logging: { summary: string; tips: string[] };
 }
 interface Stored {
@@ -209,6 +212,29 @@ function ReportView(props: { stored: Stored; label: string; compact?: boolean; o
               Plan this week's meals around this <ChevronRight size={16} aria-hidden="true" />
             </button>
           )}
+        </section>
+      )}
+
+      {(r.to_try?.length ?? 0) > 0 && (
+        <section class="flex flex-col gap-2">
+          <div>
+            <p class="eyebrow">Things to try</p>
+            <p class="mt-0.5 text-sm text-ink-2">Ideas for when you want a change. No pressure.</p>
+          </div>
+          <ul class="grid gap-2 md:grid-cols-2">
+            {r.to_try!.map((t) => (
+              <li class="card flex gap-3 p-4">
+                <span class="mt-0.5 shrink-0 text-plum" aria-hidden="true">
+                  {t.kind === 'new' ? <Lightbulb size={18} /> : <RotateCcw size={18} />}
+                </span>
+                <div class="min-w-0">
+                  <p class="text-xs font-medium text-ink-2">{t.kind === 'new' ? 'Something new' : 'From your log'}</p>
+                  <p class="font-semibold">{t.title}</p>
+                  <p class="mt-0.5 text-sm text-ink-2">{t.detail}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

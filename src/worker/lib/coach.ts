@@ -11,6 +11,10 @@
  * optional: the coach only gets what's coming up, never how closely it's been followed, and a report that
  * nags about the plan itself (planNag) is sent back for a rewrite.
  *
+ * Each report also has "things to try" (to_try): optional ideas, some bringing back good meals and foods from the
+ * user's own log that haven't come back lately (digest.ideas), some new. Nothing records whether they were tried,
+ * and ideas that check up on an earlier one (tryNag) are sent back for a rewrite too.
+ *
  * A report covers one log date and looks back over the day, the week and the month ending then.
  * The cron writes yesterday's report once the user's day has ended (their day cutoff, 04:00 by
  * default); "Update now" writes one for today so far, which the nightly run later replaces.
@@ -22,11 +26,13 @@ import { weightTrend } from './energy';
 import { goalsOn, ownTargets } from './goals';
 import { HttpError, newId } from './ids';
 import { COUNTED_STATUSES, dailyTotals, type MealType } from './intake';
+import { listFavorites } from './favorites';
+import { listRecipes } from './recipes';
 import { getSettings } from './settings';
 
 export const COACH_MODEL = '@cf/zai-org/glm-5.3';
 export const COACH_FALLBACK_MODEL = '@cf/openai/gpt-oss-120b';
-export const COACH_PROMPT_VERSION = 'coach-v4';
+export const COACH_PROMPT_VERSION = 'coach-v5';
 /** Failed nightly runs are retried on later cron ticks, this many times. */
 const MAX_ATTEMPTS = 3;
 
@@ -34,6 +40,8 @@ const MACROS = ['ENERC_KCAL', 'PROCNT', 'CHOCDF', 'FAT', 'FIBTG', 'SUGAR', 'NA']
 const MAIN_MEALS: MealType[] = ['breakfast', 'lunch', 'dinner'];
 /** Meals bigger than this are outliers for "a typical breakfast" and for plans to repeat. */
 export const BIG_MEAL_KCAL = 1000;
+/** "Not lately" for things to try: nothing from the last this many days, the reviewed day included. */
+export const NOT_LATELY_DAYS = 14;
 
 export interface PeriodStats {
   from: string;
@@ -99,8 +107,18 @@ export interface Digest {
     protein_bar_g: number;
     top_fat_sources_week: { name: string; fat_g: number; times: number; fat_share_pct_of_week: number }[];
   };
-  /** The last few reports' headlines and coaching, so the coach doesn't repeat itself. */
-  previous_reports: { date: string; headline: string; coaching: string[] }[];
+  /**
+   * Material for "things to try" (report.to_try): good meals and foods from earlier in the 60 days that haven't
+   * come back in the last NOT_LATELY_DAYS, and saved favorites and recipes not eaten in 30 days. Ideas only:
+   * nothing records whether a suggestion was tried, and the coach is told never to ask.
+   */
+  ideas: {
+    meals_not_lately: { date: string; meal_type: string; items: string[]; protein_g: number; fiber_g: number; kcal: number }[];
+    foods_not_lately: { name: string; times: number; last_date: string; protein_g_per_time: number; fiber_g_per_time: number }[];
+    saved_not_lately: { name: string; kind: 'favorite' | 'recipe' }[];
+  };
+  /** The last few reports' headlines, coaching and ideas to try, so the coach doesn't repeat itself. */
+  previous_reports: { date: string; headline: string; coaching: string[]; to_try: string[] }[];
   /** The meal plan covering the reviewed day (lib/mealplan.ts), so coach and plan don't contradict each other. Optional to follow. */
   meal_plan?: PlanForCoach | null;
 }
@@ -129,7 +147,18 @@ export interface CoachReport {
   wins: string[];
   watch: string[];
   coaching: { title: string; detail: string }[];
+  /**
+   * Optional ideas, not assignments: `familiar` builds on something from their own log, `new` is something they
+   * haven't logged. Missing on reports written before coach-v5.
+   */
+  to_try?: TryIdea[];
   logging: { summary: string; tips: string[] };
+}
+
+export interface TryIdea {
+  title: string;
+  detail: string;
+  kind: 'familiar' | 'new';
 }
 
 interface ItemRow {
@@ -148,6 +177,7 @@ interface ItemRow {
   protein: number | null;
   fat: number | null;
   carbs: number | null;
+  fiber: number | null;
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -294,7 +324,7 @@ export function streak(days: { date: string; meals: number; totals: Record<strin
 export async function coachDigest(db: D1Database, user: User, reviewed: string, partial = false): Promise<Digest> {
   const settings = await getSettings(db, user.id);
   const from60 = addDays(reviewed, -59);
-  const [goals, days, rowsRes, weightRes, firstSeen] = await Promise.all([
+  const [goals, days, rowsRes, weightRes, firstSeen, favorites, recipes] = await Promise.all([
     goalsOn(db, user.id, reviewed),
     dailyTotals(db, user.id, from60, reviewed),
     db
@@ -304,7 +334,8 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
            (SELECT value FROM intake_nutrient n WHERE n.consumed_item_id = ci.id AND n.nutrient_code = 'ENERC_KCAL') AS kcal,
            (SELECT value FROM intake_nutrient n WHERE n.consumed_item_id = ci.id AND n.nutrient_code = 'PROCNT') AS protein,
            (SELECT value FROM intake_nutrient n WHERE n.consumed_item_id = ci.id AND n.nutrient_code = 'FAT') AS fat,
-           (SELECT value FROM intake_nutrient n WHERE n.consumed_item_id = ci.id AND n.nutrient_code = 'CHOCDF') AS carbs
+           (SELECT value FROM intake_nutrient n WHERE n.consumed_item_id = ci.id AND n.nutrient_code = 'CHOCDF') AS carbs,
+           (SELECT value FROM intake_nutrient n WHERE n.consumed_item_id = ci.id AND n.nutrient_code = 'FIBTG') AS fiber
          FROM nutrition_intake i LEFT JOIN consumed_item ci ON ci.intake_id = i.id
          WHERE i.user_id = ? AND i.status != 'entered-in-error' AND i.log_date BETWEEN ? AND ?
          ORDER BY i.occurrence_at, ci.position`,
@@ -326,6 +357,8 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
       )
       .bind(user.id, addDays(reviewed, -6), reviewed, addDays(reviewed, -6))
       .all<{ display_name: string }>(),
+    listFavorites(db, user.id),
+    listRecipes(db, user.id),
   ]);
   const rows = rowsRes.results;
   // The user's own targets only: default fat/carb targets would narrow the healthy fat range the split is
@@ -430,12 +463,13 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
   }
 
   // Plans: protein per meal, past meals that hit the bar, this week's fat sources.
-  const mealsById = new Map<string, { date: string; type: MealType; items: string[]; protein: number; kcal: number; confirmed: boolean }>();
+  const mealsById = new Map<string, { date: string; type: MealType; items: string[]; protein: number; kcal: number; fiber: number; confirmed: boolean }>();
   for (const r of rows.filter((r) => counted(r.status) && r.food_id)) {
-    const m = mealsById.get(r.intake_id) ?? { date: r.log_date, type: r.meal_type, items: [], protein: 0, kcal: 0, confirmed: r.status === 'completed' };
+    const m = mealsById.get(r.intake_id) ?? { date: r.log_date, type: r.meal_type, items: [], protein: 0, kcal: 0, fiber: 0, confirmed: r.status === 'completed' };
     m.items.push((r.display_name ?? '').trim());
     m.protein += r.protein ?? 0;
     m.kcal += r.kcal ?? 0;
+    m.fiber += r.fiber ?? 0;
     mealsById.set(r.intake_id, m);
   }
   const allMeals = [...mealsById.values()];
@@ -458,10 +492,7 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
       .filter((m) => m.confirmed && m.type === t && m.kcal <= BIG_MEAL_KCAL && m.protein >= (t === 'snack' ? bar / 2 : bar))
       .sort((a, b) => b.protein - a.protein)
       .filter((m) => {
-        const key = [...m.items]
-          .map((x) => x.toLowerCase())
-          .sort()
-          .join('|');
+        const key = mealKey(m.items);
         if (seenSet.has(key)) return false;
         seenSet.add(key);
         return true;
@@ -486,6 +517,48 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
     .filter(([, f]) => f.fat >= 5)
     .map(([name, f]) => ({ name, fat_g: Math.round(f.fat), times: f.times, fat_share_pct_of_week: pct(f.fat, weekFat) }));
 
+  // Things to try: what worked earlier and hasn't come back lately, and what they saved but don't eat now.
+  const lately = addDays(reviewed, -(NOT_LATELY_DAYS - 1));
+  const recentKeys = new Set(allMeals.filter((m) => m.date >= lately).map((m) => mealKey(m.items)));
+  const ideaKeys = new Set<string>();
+  const meals_not_lately = allMeals
+    .filter((m) => m.confirmed && m.date < lately && m.kcal <= BIG_MEAL_KCAL)
+    // Worth bringing back: it hit the protein bar (half for a snack), or it had real fiber.
+    .filter((m) => m.protein >= (m.type === 'snack' ? bar / 2 : bar) || m.fiber >= 8)
+    .sort((a, b) => b.protein + b.fiber * 3 - (a.protein + a.fiber * 3))
+    .filter((m) => {
+      const key = mealKey(m.items);
+      if (recentKeys.has(key) || ideaKeys.has(key)) return false;
+      ideaKeys.add(key);
+      return true;
+    })
+    .slice(0, 6)
+    .map((m) => ({ date: m.date, meal_type: m.type, items: m.items, protein_g: Math.round(m.protein), fiber_g: Math.round(m.fiber), kcal: Math.round(m.kcal) }));
+  const foodsAll = new Map<string, { times: number; recent: boolean; last: string; kcal: number; protein: number; fiber: number }>();
+  for (const r of rows.filter((r) => counted(r.status) && r.food_id)) {
+    const k = (r.display_name ?? '').toLowerCase().trim();
+    if (!k) continue;
+    const f = foodsAll.get(k) ?? { times: 0, recent: false, last: '', kcal: 0, protein: 0, fiber: 0 };
+    f.times += 1;
+    f.recent ||= r.log_date >= lately;
+    if (r.log_date > f.last) f.last = r.log_date;
+    f.kcal += r.kcal ?? 0;
+    f.protein += r.protein ?? 0;
+    f.fiber += r.fiber ?? 0;
+    foodsAll.set(k, f);
+  }
+  const foods_not_lately = [...foodsAll.entries()]
+    // Eaten more than once, gone for two weeks; and a food, not a splash of oil or sauce.
+    .filter(([, f]) => !f.recent && f.times >= 2 && f.kcal / f.times >= 40)
+    .sort((a, b) => b[1].times - a[1].times || b[1].protein - a[1].protein)
+    .slice(0, 8)
+    .map(([name, f]) => ({ name, times: f.times, last_date: f.last, protein_g_per_time: r1(f.protein / f.times), fiber_g_per_time: r1(f.fiber / f.times) }));
+  const eatenThisMonth = new Set(rows.filter((r) => r.log_date >= month.from && counted(r.status) && r.food_id).map((r) => r.food_id));
+  const saved_not_lately: Digest['ideas']['saved_not_lately'] = [
+    ...favorites.filter((f) => !eatenThisMonth.has(f.food_id)).map((f) => ({ name: f.name, kind: 'favorite' as const })),
+    ...recipes.filter((r) => !eatenThisMonth.has(r.id)).map((r) => ({ name: r.name, kind: 'recipe' as const })),
+  ].slice(0, 8);
+
   // What the coach said recently.
   const { results: prev } = await db
     .prepare(
@@ -496,7 +569,7 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
     .all<{ log_date: string; report_json: string }>();
   const previous_reports = prev.map((p) => {
     const r = JSON.parse(p.report_json) as CoachReport;
-    return { date: p.log_date, headline: r.headline, coaching: r.coaching.map((c) => c.title) };
+    return { date: p.log_date, headline: r.headline, coaching: r.coaching.map((c) => c.title), to_try: (r.to_try ?? []).map((t) => t.title) };
   });
 
   return {
@@ -518,10 +591,18 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
     streaks,
     changes,
     plans: { protein_per_meal_30d: perMeal, high_protein_meals: high, protein_bar_g: bar, top_fat_sources_week: fatSources },
+    ideas: { meals_not_lately, foods_not_lately, saved_not_lately },
     previous_reports,
     meal_plan: await planForCoach(db, user.id, reviewed),
   };
 }
+
+/** The same meal whatever the order its items were logged in. */
+const mealKey = (items: string[]) =>
+  items
+    .map((x) => x.toLowerCase().trim())
+    .sort()
+    .join('|');
 
 /** The latest ready meal plan that covers `reviewed`: what's still to come on it. */
 export async function planForCoach(db: D1Database, userId: string, reviewed: string): Promise<PlanForCoach | null> {
@@ -566,7 +647,10 @@ What else is in the digest:
 - changes: notable moves, this week vs the week before and the day vs this week.
 - plans: typical protein per meal (the median over 30 days, leaving out meals over 1,000 kcal), past meals from THEIR log that hit protein_bar_g (by meal type), and this
   week's biggest fat sources. Use these for concrete plans: real meals they've eaten, by name, with their numbers.
-- previous_reports: the headlines and coaching you gave in the last few days.
+- ideas: material for "to_try" (below): meals_not_lately (good meals from their log, by protein and fiber, that haven't
+  come back in two weeks), foods_not_lately (foods they ate more than once, then stopped), saved_not_lately (favorites
+  and recipes they saved but haven't eaten this month). new_foods_week is what they tried for the first time this week.
+- previous_reports: the headlines, coaching and things to try you gave in the last few days.
 - meal_plan (when present): a meal plan the app's nutritionist drafted from your coaching. It is OPTIONAL: a menu of
   ideas they can use when they feel like it, not something they owe you. Your coaching is about what they actually
   eat. When a coaching step is about what to eat, you may name a planned meal from coming_up as one option, next to
@@ -590,6 +674,19 @@ Rules:
 - Coaching items are concrete next steps for the coming days (e.g. a specific swap or addition using foods they
   already eat, a logging habit), each with the reason from their data. 1 to 3 of them.
 
+Things to try ("to_try", 2 to 4 ideas): a menu of optional ideas to keep eating interesting, separate from coaching.
+They are not assignments. Nothing tracks them, so never ask or imply whether they tried an earlier idea, and never
+count, praise or scold that. Write them as invitations ("if you want a change at lunch…"), not instructions.
+- Mix both kinds, at least one of each when you can:
+  - "familiar": builds on their own log. Bring back something from ideas.meals_not_lately, foods_not_lately or
+    saved_not_lately by name ("your salmon and haddock dinner from Nov 23 hit 56 g"); give a food from new_foods_week
+    a second outing; or a twist on a top food (same food, new way). Quote its numbers from the digest.
+  - "new": something they haven't logged, close to what they already eat (same cuisines, effort, ingredients) and
+    pointed at a gap in the digest (fiber, protein at one meal, fat share). Give no numbers for a new food or dish:
+    you don't have its nutrients. Say what it helps with in words ("beans add fiber and some protein").
+- Each one fits their targets and doesn't undo the coaching (no fat-heavy idea when fat is the problem).
+- Don't repeat an idea from previous_reports' to_try; offer different ones.
+
 Return ONLY a JSON object:
 {
   "headline": "one line, under 80 characters, the most useful takeaway",
@@ -602,6 +699,7 @@ Return ONLY a JSON object:
   "wins":  ["1-3 things going well"],
   "watch": ["0-3 things to keep an eye on"],
   "coaching": [{"title": "short imperative", "detail": "1-2 sentences: what to do and why, from their data"}],
+  "to_try": [{"kind": "familiar" | "new", "title": "short idea", "detail": "1-2 sentences: what it is and why it might suit them"}],
   "logging": {"summary": "1-2 sentences on how complete and accurate their logging is", "tips": ["0-2 specific tips"]}
 }`;
 
@@ -627,6 +725,10 @@ export function validateReport(raw: unknown): CoachReport {
       .filter((c: any) => c && typeof c.title === 'string' && typeof c.detail === 'string')
       .slice(0, 3)
       .map((c: any) => ({ title: c.title.trim().slice(0, 120), detail: c.detail.trim().slice(0, 500) })),
+    to_try: (Array.isArray(o.to_try) ? o.to_try : [])
+      .filter((t: any) => t && typeof t.title === 'string' && t.title.trim() && typeof t.detail === 'string')
+      .slice(0, 4)
+      .map((t: any) => ({ title: t.title.trim().slice(0, 120), detail: t.detail.trim().slice(0, 500), kind: t.kind === 'new' ? 'new' : 'familiar' })),
     logging: {
       summary: typeof o.logging?.summary === 'string' ? o.logging.summary.trim().slice(0, 500) : '',
       tips: strs(o.logging?.tips, 3),
@@ -675,15 +777,34 @@ const PLAN_NAG = new RegExp(
 
 export const naggingText = (s: string) => PLAN_NAG.test(s);
 
+/**
+ * Text that checks up on an earlier suggestion ("did you try the lentil soup?", "you still haven't tried…").
+ * Things to try are optional and nothing tracks them, so following up on them is nagging too.
+ */
+const FOLLOW_UP =
+  /\b(?:did\s+you\s+(?:try|get\s+to|make)|have\s*n[o']t\s+(?:yet\s+)?(?:tried|made|gotten\s+to)|(?:still|never)\s+(?:haven't\s+|not\s+)?tried|as\s+I\s+suggested|(?:last|earlier)\s+(?:time|report)\s+I\s+suggested)\b/i;
+
+export const followUpText = (s: string) => FOLLOW_UP.test(s);
+
 /** The parts of a report that nag about the plan itself, for the rewrite request. Empty when there are none. */
 export function planNag(report: CoachReport): string[] {
   return [report.headline, report.summary, ...report.watch, ...report.coaching.flatMap((c) => [c.title, c.detail])].filter(naggingText);
 }
 
-/** Last resort when rewrites keep nagging: drop the nagging coaching and watch items (keeping at least one coaching step). */
+/** Things to try that check up on an earlier one. */
+export function tryNag(report: CoachReport): string[] {
+  return (report.to_try ?? []).flatMap((t) => [t.title, t.detail]).filter(followUpText);
+}
+
+/** Last resort when rewrites keep nagging: drop the nagging coaching, watch items and follow-up ideas (keeping at least one coaching step). */
 export function withoutPlanNag(report: CoachReport): CoachReport {
   const coaching = report.coaching.filter((c) => !naggingText(c.title) && !naggingText(c.detail));
-  return { ...report, coaching: coaching.length ? coaching : report.coaching, watch: report.watch.filter((w) => !naggingText(w)) };
+  return {
+    ...report,
+    coaching: coaching.length ? coaching : report.coaching,
+    watch: report.watch.filter((w) => !naggingText(w)),
+    to_try: report.to_try?.filter((t) => !followUpText(t.title) && !followUpText(t.detail)),
+  };
 }
 
 async function writeReport(env: Env, model: string, digest: Digest): Promise<CoachReport> {
@@ -712,6 +833,13 @@ async function writeReport(env: Env, model: string, digest: Digest): Promise<Coa
       if (attempt === 2) return withoutPlanNag(report);
       good ??= withoutPlanNag(report);
       feedback = `Your report makes the meal plan itself the subject (${nag.map((t) => `"${t}"`).join(', ')}). The plan is optional and following it is never a problem to coach on. Write the report again about what they actually ate; you may name a planned meal only as one option among foods from their log. Same JSON format.`;
+      continue;
+    }
+    const followUp = tryNag(report);
+    if (followUp.length) {
+      if (attempt === 2) return withoutPlanNag(report);
+      good ??= withoutPlanNag(report);
+      feedback = `Your things to try check up on earlier ideas (${followUp.map((t) => `"${t}"`).join(', ')}). They are optional and nothing tracks them: offer fresh ideas without asking or implying whether they tried anything. Same JSON format.`;
       continue;
     }
     // Saying the same thing every morning is noise: ask once more for a change or an escalated plan.
