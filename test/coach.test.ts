@@ -9,6 +9,7 @@ import {
   naggingText,
   recommendationOutcomes,
   runDueReports,
+  sameFood,
   validateReport,
   withoutPlanNag,
   type PeriodStats,
@@ -346,6 +347,15 @@ describe('things to try', () => {
     expect(r.coaching[0]).toEqual({ title: 'Add beans to lunch', detail: 'Fiber is low.', kind: 'eat', foods: ['black beans'], try: { kind: 'new', text: 'A black bean bowl.' } });
     expect(r.coaching[1]).toEqual({ title: 'Trim sesame chicken', detail: 'Top fat source.', kind: 'cut', foods: ['sesame chicken'] });
     expect(r.coaching[2]).toMatchObject({ kind: 'habit', foods: [], try: { kind: 'familiar', text: 'A photo is enough.' } });
+  });
+
+  it('matches foods by whole words', () => {
+    expect(sameFood('baked salmon fillet', 'salmon')).toBe(true);
+    expect(sameFood('Eggs, scrambled', 'egg')).toBe(true);
+    expect(sameFood('black beans', 'black bean')).toBe(true);
+    expect(sameFood('eggplant', 'egg')).toBe(false);
+    expect(sameFood('hamburger', 'ham')).toBe(false);
+    expect(sameFood('licorice', 'rice')).toBe(false);
   });
 
   it('learns which steps were taken up, and rests the others', () => {

@@ -623,18 +623,24 @@ export async function coachDigest(db: D1Database, user: User, reviewed: string, 
   };
 }
 
+/** Lowercase words, with a plain plural "s" dropped so "eggs" and "egg" are the same word. */
 const normFood = (s: string) =>
   s
     .toLowerCase()
     .replace(/[^a-z0-9 ]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w))
+    .join(' ');
 
-/** A logged item is one of a step's foods when either name contains the other ("salmon" ~ "baked salmon fillet"). */
+/**
+ * A logged item is one of a step's foods when either name contains the other as whole words ("salmon" ~ "baked
+ * salmon fillet"), never inside a word ("egg" isn't "eggplant").
+ */
 export function sameFood(logged: string, food: string): boolean {
   const a = normFood(logged);
   const b = normFood(food);
-  return !!a && !!b && (a.includes(b) || b.includes(a));
+  return !!a && !!b && (` ${a} `.includes(` ${b} `) || ` ${b} `.includes(` ${a} `));
 }
 
 /**
