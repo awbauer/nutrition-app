@@ -138,6 +138,20 @@ describe('model output validation', () => {
     const raw = '{\n "items": [{"name": "a // b", "grams": 454, // 16 fl oz\n "x": "http://y" /* note */,}],\n}';
     expect(extractJson(raw)).toEqual({ items: [{ name: 'a // b', grams: 454, x: 'http://y' }] });
   });
+  it('works out fractions and arithmetic left in numbers', () => {
+    const raw = '{"items": [{"name": "cheddar 1/8 c", "amount": 1/8, "unit": "cup"}, {"name": "x", "amount": 1 1/2, "grams": 30 * 0.7, "kcal": [1/4, 21 + 28, -2]}]}';
+    expect(extractJson(raw)).toEqual({
+      items: [
+        { name: 'cheddar 1/8 c', amount: 0.125, unit: 'cup' },
+        { name: 'x', amount: 1.5, grams: 21, kcal: [0.25, 49, -2] },
+      ],
+    });
+  });
+  it('still rejects a division by zero, or arithmetic it would only half read', () => {
+    expect(() => extractJson('{"amount": 1/0}')).toThrow(/invalid JSON/);
+    expect(() => extractJson('{"amount": 1/2e2}')).toThrow(/invalid JSON/);
+    expect(() => extractJson('{"amount": 1+2.5e1}')).toThrow(/invalid JSON/);
+  });
   it('normalises fields and drops bad questions', () => {
     const v = validateOutput({
       meal_type_guess: 'brunch',

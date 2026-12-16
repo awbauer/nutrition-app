@@ -219,13 +219,44 @@ const clamp01 = (n: unknown, d = 0.5) => (typeof n === 'number' && Number.isFini
 
 export class ModelOutputError extends Error {}
 
-/** Remove line and block comments, and trailing commas, that models copy from the example schema. */
+/**
+ * Arithmetic where a number belongs: a fraction (`1/8`), a mixed number (`1 1/2`), or a sum or product
+ * the model didn't finish (`30 * 0.7`, `21 + 28`). Only +, * and / between plain decimals, so a negative
+ * number is left alone, and an operand in exponent form (`2e2`) leaves the whole thing invalid, not half worked out.
+ */
+const ARITHMETIC = /^(?:\d+\s+(?=\d+(?:\.\d+)?\s*\/))?\d+(?:\.\d+)?(?:\s*[+*/]\s*\d+(?:\.\d+)?)+(?![\d.eE])/;
+
+function evalArithmetic(expr: string): number | null {
+  // A mixed number is a whole number plus a fraction.
+  const src = expr.trim().replace(/^(\d+)\s+(?=\d)/, '$1+');
+  let total = 0;
+  for (const term of src.split('+')) {
+    const [first, ...rest] = term.split(/([*/])/).map((t) => t.trim());
+    let v = Number(first);
+    for (let k = 0; k < rest.length; k += 2) {
+      const n = Number(rest[k + 1]);
+      v = rest[k] === '*' ? v * n : v / n;
+    }
+    total += v;
+  }
+  return Number.isFinite(total) ? Math.round(total * 1e4) / 1e4 : null;
+}
+
+/**
+ * Repair the near-JSON models write: line and block comments and trailing commas copied from the
+ * example schema, and arithmetic left in a number ("1/8c cheddar" -> `"amount": 1/8`), which is worked out.
+ */
 export function relaxJson(s: string): string {
   let out = '';
   let inStr = false;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
-    if (inStr) {
+    const expr = !inStr && ch >= '0' && ch <= '9' && ':[,'.includes(out.trimEnd().slice(-1)) ? ARITHMETIC.exec(s.slice(i)) : null;
+    const value = expr ? evalArithmetic(expr[0]) : null;
+    if (expr && value !== null) {
+      out += String(value);
+      i += expr[0].length - 1;
+    } else if (inStr) {
       out += ch;
       if (ch === '\\') out += s[++i] ?? '';
       else if (ch === '"') inStr = false;
