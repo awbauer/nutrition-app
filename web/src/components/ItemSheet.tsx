@@ -263,8 +263,8 @@ export function ItemSheet(props: { itemId: string; locked?: boolean; onChange: (
             knownUnit={aiUnit}
           />
         )}
-        {/* How a household amount became grams; nothing to explain when it's already grams. */}
-        {conversion && item.amount_unit !== 'g' && (
+        {/* How a household amount became grams; nothing to explain when it's already a weight. */}
+        {conversion && conversion.method !== 'mass' && (
           <p class="text-xs text-faint">
             Saved as {amountLabel(item.amount_value, item.amount_unit)} = {weight(item.grams)}. {conversionLabel(conversion)}.
           </p>

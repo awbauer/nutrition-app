@@ -7,6 +7,7 @@
 import { toast } from '../toast';
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api';
+import { NumberInput } from './NumberInput';
 
 interface Profile {
   height_cm: number;
@@ -103,7 +104,6 @@ export function Targets(props: { weightUnit: 'kg' | 'lb' }) {
   }
 
   if (!g) return <div class="card h-40 animate-pulse" />;
-  const num = (v: string) => Number(v);
   return (
     <div class="contents">
       <section class="card flex flex-col gap-3 p-4">
@@ -140,23 +140,15 @@ export function Targets(props: { weightUnit: 'kg' | 'lb' }) {
         <div class="grid grid-cols-2 gap-3">
           <label class="flex flex-col gap-1">
             <span class="text-xs text-ink-2">Height (cm)</span>
-            <input class="input" type="number" value={p.height_cm} onInput={(e) => setP({ ...p, height_cm: num((e.target as HTMLInputElement).value) })} />
+            <NumberInput class="input" value={p.height_cm} onChange={(height_cm) => setP({ ...p, height_cm })} />
           </label>
           <label class="flex flex-col gap-1">
             <span class="text-xs text-ink-2">Weight ({props.weightUnit})</span>
-            <input
-              class="input"
-              type="number"
-              value={Math.round((lb ? p.weight_kg / LB : p.weight_kg) * 10) / 10}
-              onInput={(e) => {
-                const v = num((e.target as HTMLInputElement).value);
-                setP({ ...p, weight_kg: lb ? v * LB : v });
-              }}
-            />
+            <NumberInput class="input" digits={1} value={lb ? p.weight_kg / LB : p.weight_kg} onChange={(v) => setP({ ...p, weight_kg: lb ? v * LB : v })} />
           </label>
           <label class="flex flex-col gap-1">
             <span class="text-xs text-ink-2">Age</span>
-            <input class="input" type="number" value={p.age} onInput={(e) => setP({ ...p, age: num((e.target as HTMLInputElement).value) })} />
+            <NumberInput class="input" value={p.age} onChange={(age) => setP({ ...p, age })} />
           </label>
           <label class="flex flex-col gap-1">
             <span class="text-xs text-ink-2">Sex (for the formula)</span>
@@ -176,15 +168,12 @@ export function Targets(props: { weightUnit: 'kg' | 'lb' }) {
         </label>
         <label class="flex flex-col gap-1">
           <span class="text-xs text-ink-2">Goal ({props.weightUnit} per week; negative to lose)</span>
-          <input
+          <NumberInput
             class="input"
-            type="number"
-            step="0.05"
-            value={Math.round((lb ? p.goal_rate_kg_per_week / LB : p.goal_rate_kg_per_week) * 100) / 100}
-            onInput={(e) => {
-              const v = num((e.target as HTMLInputElement).value);
-              setP({ ...p, goal_rate_kg_per_week: lb ? v * LB : v });
-            }}
+            signed
+            digits={2}
+            value={lb ? p.goal_rate_kg_per_week / LB : p.goal_rate_kg_per_week}
+            onChange={(v) => setP({ ...p, goal_rate_kg_per_week: lb ? v * LB : v })}
           />
         </label>
         <button class="btn-ghost" onClick={() => calc(false)}>

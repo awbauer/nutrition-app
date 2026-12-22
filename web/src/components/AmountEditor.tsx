@@ -9,6 +9,7 @@ import { Minus, Plus } from 'lucide-preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { EXACT_UNITS, SIZE_LABEL, sizesFor, toGrams, withCounts, type Conversion, type Portion } from '../../../src/worker/lib/units';
 import { getMassUnit, preferMass, toMass, weight } from '../format';
+import { NumberInput } from './NumberInput';
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -94,16 +95,7 @@ export function AmountEditor(props: {
       <div class="flex items-center gap-3">
         {exactUnit ? (
           <label class="flex items-center gap-2">
-            <input
-              class="input w-28 text-center text-lg"
-              type="number"
-              inputMode="decimal"
-              min="0"
-              step="any"
-              value={props.amount}
-              onInput={(e) => props.onChange(Number((e.target as HTMLInputElement).value), props.unit)}
-              aria-label={exactUnit.label}
-            />
+            <NumberInput class="input w-28 text-center text-lg" value={props.amount} onChange={(n) => props.onChange(n, props.unit)} aria-label={exactUnit.label} />
             <span class="text-ink-2">{exactUnit.suffix}</span>
           </label>
         ) : (
