@@ -15,6 +15,7 @@ import { Sheet } from './Sheet';
 import { CustomFoodForm, MyFoodsList, type CustomFood } from './MyFoods';
 import { FavoritesList } from './Favorites';
 import { AddFood } from './AddFood';
+import { NumberInput } from './NumberInput';
 
 const WEIGHT_UNITS = { g: 1, kg: 1000, lb: 453.592, oz: 28.3495 } as const;
 type WeightUnit = keyof typeof WEIGHT_UNITS;
@@ -82,15 +83,7 @@ export function RecipeFields(props: { value: RecipeFieldValues; onChange: (v: Re
             <button class="icon-btn h-9 w-9 bg-card" onClick={() => set({ servings: Math.max(1, v.servings - 1) })} disabled={v.servings <= 1} aria-label="Fewer servings">
               <Minus size={16} />
             </button>
-            <input
-              class="num w-12 bg-transparent text-center text-xl outline-none"
-              type="number"
-              inputMode="decimal"
-              min="1"
-              value={v.servings}
-              onInput={(e) => set({ servings: Number((e.target as HTMLInputElement).value) })}
-              aria-label="Servings"
-            />
+            <NumberInput class="num w-12 bg-transparent text-center text-xl outline-none" value={v.servings} onChange={(servings) => set({ servings })} aria-label="Servings" />
             <button class="icon-btn h-9 w-9 bg-card" onClick={() => set({ servings: v.servings + 1 })} aria-label="More servings">
               <Plus size={16} />
             </button>
